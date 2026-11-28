@@ -31,6 +31,8 @@ and open <http://localhost:8000>. (ES modules require http, opening `index.html`
 | `R` | put the car back on the nearest road |
 | `P` or the *Change place* button | open the dialog to travel to any place (name, address or `lat, lon`) |
 
+On a smartphone or tablet, on-screen buttons appear (◀ ▶ to steer, ▲ ▼ for gas and brake, TURBO).
+
 A place can also be given in the URL: `?lat=48.8584&lon=2.2945`.
 
 ## Rendering
@@ -38,6 +40,7 @@ A place can also be given in the URL: `?lat=48.8584&lon=2.2945`.
 * The world is streamed in tiles of 600 m around (and ahead of) the car; the map is unlimited.
 * Level of detail: tiles close to the car are drawn in detail (window facades, sidewalks, lane markings, shadows,
   detailed trees); distant tiles use simple, cheap geometry and fade into the fog and sky.
+* Elevation: terrain height comes from the public Terrarium elevation tiles (loaded client-side). Streets, buildings and trees follow the terrain, the car pitches with the slope and slows down uphill.
 * Building heights come from OSM tags (`height`, `building:levels`), colours from `building:colour` where available.
 * Buildings are solid – the car collides with them.
 
