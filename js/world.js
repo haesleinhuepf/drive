@@ -252,6 +252,7 @@ class Tile {
     this.group.add(this.near, this.far);
     this.buildings = []; // { poly, bbox }
     this.roadSegs = []; // [x0,z0,x1,z1]
+    this.mapFeatures = [];
     this.ready = false;
     this.abort = new AbortController();
     this.disposables = [];
@@ -338,12 +339,13 @@ export class World {
       const a = this.proj.toGeo(tile.i * TILE, (tile.j + 1) * TILE);
       const b = this.proj.toGeo((tile.i + 1) * TILE, tile.j * TILE);
       tile.filename = tileFilename(a.lat, a.lon, b.lat, b.lon);
-      const [, elements] = await Promise.all([
+      const [, data] = await Promise.all([
         this.terrain.ensure(a.lat, a.lon, b.lat, b.lon).catch(() => {}),
         fetchOsm(a.lat, a.lon, b.lat, b.lon, tile.abort.signal),
       ]);
-      this.build(tile, elements);
-      tile.elements = elements;
+      this.build(tile, data.elements);
+      tile.elements = data.elements;
+      tile.source = data.source;
       tile.ready = true;
       this.errors = 0;
     } catch (e) {
@@ -383,6 +385,9 @@ export class World {
       }
       if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) continue;
       const pts = el.geometry.map((g) => P.toLocal(g.lat, g.lon));
+      if (tags.highway || tags.building || tags.waterway || tags.natural === 'water' || LANDUSE[tags.landuse || tags.leisure || tags.natural] !== undefined) {
+        tile.mapFeatures.push({ id: el.id, pts, tags });
+      }
 
       if (tags.building) {
         if (!own(pts[0][0], pts[0][1]) || pts.length < 4) continue;
@@ -401,7 +406,7 @@ export class World {
           addRibbon(detail, pts, width + 0.6, 0.065, new THREE.Color(0xdedede));
           addRibbon(detail, pts, width - 0.6, 0.07, asphalt);
         }
-        for (let k = 0; k < pts.length - 1; k++) tile.roadSegs.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], width]);
+        for (let k = 0; k < pts.length - 1; k++) tile.roadSegs.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], width, tags.name]);
       } else if (tags.waterway) {
         addRibbon(water, pts, tags.waterway === 'river' ? 12 : tags.waterway === 'canal' ? 8 : 2.5, 0.03, new THREE.Color(0x3b6e92));
       } else if (tags.natural === 'water') {
@@ -629,7 +634,7 @@ export class World {
         const k = Math.max(0, Math.min(1, ((x - s[0]) * dx + (z - s[1]) * dz) / l2));
         const px = s[0] + dx * k, pz = s[1] + dz * k;
         const d = Math.hypot(px - x, pz - z);
-        if (d < bd) { bd = d; best = { x: px, z: pz, dx, dz }; }
+        if (d < bd) { bd = d; best = { x: px, z: pz, dx, dz, name: s[5] }; }
       }
     }
     return best;

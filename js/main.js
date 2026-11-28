@@ -89,6 +89,7 @@ scene.add(carMesh);
 let proj = new Projection(DEFAULT.lat, DEFAULT.lon);
 const world = new World(scene, proj, (s) => { $('status').textContent = s; });
 const car = { x: 0, y: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0 };
+const downloadedTiles = new Set();
 let pendingSnap = true;
 let arrival = { wait: 0, elapsed: 0 };
 
@@ -131,6 +132,7 @@ $('downloadTile').addEventListener('click', () => {
   link.href = url;
   link.download = tile.filename.split('/').pop();
   link.click();
+  downloadedTiles.add(tile.filename);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 $('cancelPlace').addEventListener('click', closeDialog);
@@ -212,6 +214,90 @@ function snapToRoad() {
   car.heading = Math.atan2(-r.dx / l, -r.dz / l);
 }
 
+// ---------- minimap ----------
+const map = $('map');
+const mapContext = map.getContext('2d');
+function drawMap() {
+  const ctx = mapContext, size = map.width, scale = size / 400;
+  const screen = ([x, z]) => [size / 2 + (x - car.x) * scale, size / 2 + (z - car.z) * scale];
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = '#dce5d2';
+  ctx.fillRect(0, 0, size, size);
+  const features = new Map();
+  for (const tile of world.tiles.values()) {
+    if (!tile.ready) continue;
+    for (const feature of tile.mapFeatures) features.set(feature.id, feature);
+  }
+  const drawPath = (pts) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => { const [x, y] = screen(p); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+  };
+  for (const { pts, tags } of features.values()) {
+    if (tags.highway) continue;
+    drawPath(pts);
+    ctx.fillStyle = tags.building ? '#c6bdb0' : tags.waterway || tags.natural === 'water' ? '#9ecbe0' : '#c4dcb8';
+    if (tags.waterway) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 3; ctx.stroke(); }
+    else { ctx.closePath(); ctx.fill(); }
+  }
+  const labels = new Map();
+  for (const { pts, tags } of features.values()) {
+    if (!tags.highway) continue;
+    drawPath(pts);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    if (!tags.name) continue;
+    for (let i = 1; i < pts.length; i++) {
+      const a = screen(pts[i - 1]), b = screen(pts[i]);
+      const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (Math.hypot(x - size / 2, y - size / 2) < size / 2 - 15 && length > (labels.get(tags.name)?.length || 0)) {
+        labels.set(tags.name, { x, y, length });
+      }
+    }
+  }
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#fff';
+  ctx.fillStyle = '#333';
+  const occupied = [{ left: size / 2 - 10, right: size / 2 + 10, top: size / 2 - 12, bottom: size / 2 + 12 }];
+  for (const [name, { x, y }] of [...labels].sort((a, b) => b[1].length - a[1].length)) {
+    const halfWidth = ctx.measureText(name).width / 2 + 3;
+    for (const offset of [0, -16, 16]) {
+      const labelY = y + offset;
+      const box = { left: x - halfWidth, right: x + halfWidth, top: labelY - 11, bottom: labelY + 3 };
+      if ([box.left, box.right].some((edge) => Math.hypot(edge - size / 2, labelY - size / 2) > size / 2 - 4)) continue;
+      if (occupied.some((b) => box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top)) continue;
+      occupied.push(box);
+      ctx.strokeText(name, x, labelY); ctx.fillText(name, x, labelY);
+      break;
+    }
+  }
+  ctx.save();
+  ctx.translate(size / 2, size / 2);
+  ctx.rotate(-car.heading);
+  ctx.beginPath();
+  ctx.moveTo(0, -8); ctx.lineTo(5, 6); ctx.lineTo(0, 4); ctx.lineTo(-5, 6); ctx.closePath();
+  ctx.fillStyle = '#d32323';
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+
+  const tile = world.tileAt(car.x, car.z);
+  const source = !tile?.ready ? ['#888', 'Map tile loading'] :
+    tile.source === 'cache' ? ['#28a745', 'Loaded from mapdata cache'] :
+    downloadedTiles.has(tile.filename) ? ['#f39c12', 'Map tile downloaded'] : ['#d32f2f', 'Loaded from OpenStreetMap'];
+  $('mapSource').style.background = source[0];
+  $('mapSource').setAttribute('aria-label', source[1]);
+  $('mapSource').title = source[1];
+  const { lat, lon } = proj.toGeo(car.x, car.z);
+  const road = world.nearestRoad(car.x, car.z, 40);
+  $('location').textContent = `${road?.name || 'Unknown street'} · ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+}
+
 // ---------- main loop ----------
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -223,6 +309,7 @@ resize();
 
 const camPos = new THREE.Vector3();
 let last = performance.now();
+let lastMap = 0;
 function frame(now) {
   const frameTime = Math.min(0.25, (now - last) / 1000);
   const dt = Math.min(0.05, frameTime);
@@ -237,6 +324,7 @@ function frame(now) {
   }
   world.update(car, car.x, car.z, dt);
   $('downloadTile').disabled = !world.isTileReady(car.x, car.z);
+  if (now - lastMap >= 250) { drawMap(); lastMap = now; }
 
   carMesh.position.set(car.x, car.y, car.z);
   carMesh.rotation.order = 'YXZ';
