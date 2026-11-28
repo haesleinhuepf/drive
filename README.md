@@ -43,9 +43,16 @@ On startup and after changing places, the camera descends from an overhead map v
   detailed trees); distant tiles use simple, cheap geometry and fade into the fog and sky.
 * Other vehicles follow streets and pedestrians walk along footways and sidewalks; both are denser in built-up areas.
   Traffic includes trucks, yellow single-deck coaches, blue or red double-deck coaches, and rare yellow taxis.
+* Traffic drives on the right. Lane counts come from the OSM tags `lanes`, `lanes:forward`, `lanes:backward` and `oneway`
+  (roundabouts and motorways are one-way), so wide streets have several lanes per direction.
+  At the end of a street, vehicles pick a connected street (preferring to go straight on, turning around only at dead ends),
+  slow down for turns and stop behind vehicles ahead of them, including your car.
 * Elevation: terrain height comes from the public Terrarium elevation tiles (loaded client-side). Streets, buildings and trees follow the terrain, the car pitches with the slope and slows down uphill.
 * Building heights come from OSM tags (`height`, `building:levels`), colours from `building:colour` where available.
-* Buildings are solid – the car collides with them.
+* Buildings, trees and pedestrians are solid – the car stops when it hits them.
+* Hitting another vehicle pushes both vehicles apart depending on their mass (a bus barely moves); both then slide to a stop.
+  The other vehicle steers back onto its lane after a few seconds.
+* Your car's brake lights light up when braking, and the turn signal blinks once you have turned more than 30° to one side.
 
 ## Map tile cache
 

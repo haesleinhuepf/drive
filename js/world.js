@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { fetchOsm, tileFilename } from './osm.js';
 import { Terrain } from './terrain.js';
+import { hash, buildPedestrian } from './actors.js';
+import { Traffic, roadLayout, PLAYER_SIZE } from './traffic.js';
 
 export const TILE = 600;
 const NEAR_DIST = 380; // tiles closer than this get the detailed (near) representation
@@ -30,13 +32,6 @@ const LANDUSE = {
 };
 
 let H = () => 0; // terrain height lookup used while building a tile
-
-function hash(n) {
-  let h = Math.imul(n | 0, 0x9e3779b1) ^ 0x85ebca6b;
-  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
-  h ^= h >>> 12;
-  return (h >>> 0) / 4294967296;
-}
 
 function parseHeight(v) {
   if (!v) return NaN;
@@ -128,68 +123,6 @@ function offsetPath(pts, offset) {
     const dx = after[0] - before[0], dz = after[1] - before[1], length = Math.hypot(dx, dz) || 1;
     return [p[0] - dz / length * offset, p[1] + dx / length * offset];
   });
-}
-
-const actorMaterials = new Map();
-const actorGeometries = {
-  box: new THREE.BoxGeometry(1, 1, 1),
-  wheel: new THREE.CylinderGeometry(0.5, 0.5, 0.25, 10).rotateZ(Math.PI / 2),
-  head: new THREE.SphereGeometry(0.5, 8, 6),
-};
-function actorMaterial(color, roughness = 0.7) {
-  const key = `${color}:${roughness}`;
-  if (!actorMaterials.has(key)) actorMaterials.set(key, new THREE.MeshStandardMaterial({ color, roughness }));
-  return actorMaterials.get(key);
-}
-
-function addActorPart(group, geometry, material, position, scale) {
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.position.set(...position);
-  mesh.scale.set(...scale);
-  group.add(mesh);
-  return mesh;
-}
-
-function buildVehicle(type, color) {
-  const group = new THREE.Group();
-  const body = actorMaterial(color, 0.38), glass = actorMaterial(0x263b4a, 0.18), dark = actorMaterial(0x17191b);
-  const sizes = {
-    car: [1.8, 0.7, 4.2],
-    taxi: [1.8, 0.7, 4.2],
-    truck: [2.4, 1.5, 8],
-    singleCoach: [2.5, 2.8, 10],
-    doubleCoach: [2.5, 4.2, 12],
-  };
-  const [width, height, length] = sizes[type];
-  addActorPart(group, actorGeometries.box, body, [0, height / 2 + 0.12, 0], [width, height, length]);
-  if (type === 'car' || type === 'taxi') {
-    addActorPart(group, actorGeometries.box, glass, [0, height + 0.45, 0.25], [width * 0.82, 0.7, length * 0.48]);
-  } else if (type === 'truck') {
-    addActorPart(group, actorGeometries.box, glass, [0, height + 0.35, -length * 0.31], [width * 0.82, 0.7, length * 0.28]);
-  } else {
-    const decks = type === 'doubleCoach' ? [0.35, 1.75] : [0.8];
-    for (const y of decks) {
-      for (const side of [-1, 1]) addActorPart(group, actorGeometries.box, glass, [side * (width / 2 + 0.01), y, 0.15], [0.035, 0.55, length * 0.66]);
-    }
-    addActorPart(group, actorGeometries.box, glass, [0, height - 0.35, -length / 2 - 0.01], [width * 0.72, 0.55, 0.035]);
-  }
-  if (type === 'taxi') addActorPart(group, actorGeometries.box, actorMaterial(0xffe142), [0, height + 0.82, 0.1], [0.42, 0.18, 0.55]);
-  const radius = type === 'car' || type === 'taxi' ? 0.34 : 0.48;
-  for (const x of [-width * 0.52, width * 0.52]) {
-    for (const z of [-length * 0.34, length * 0.34]) {
-      addActorPart(group, actorGeometries.wheel, dark, [x, radius, z], [radius * 2, 1, radius * 2]);
-    }
-  }
-  return group;
-}
-
-function buildPedestrian(color) {
-  const group = new THREE.Group(), clothes = actorMaterial(color), skin = actorMaterial(0xd0a47d);
-  addActorPart(group, actorGeometries.box, clothes, [0, 0.95, 0], [0.42, 0.75, 0.28]);
-  addActorPart(group, actorGeometries.head, skin, [0, 1.55, 0], [0.28, 0.32, 0.28]);
-  addActorPart(group, actorGeometries.box, actorMaterial(0x30343a), [-0.12, 0.4, 0], [0.13, 0.65, 0.16]);
-  addActorPart(group, actorGeometries.box, actorMaterial(0x30343a), [0.12, 0.4, 0], [0.13, 0.65, 0.16]);
-  return group;
 }
 
 // Ribbon along a polyline with mitered joints, draped over the terrain.
@@ -348,7 +281,9 @@ class Tile {
     this.buildings = []; // { poly, bbox }
     this.roadSegs = []; // [x0,z0,x1,z1]
     this.mapFeatures = [];
-    this.actors = [];
+    this.actors = []; // pedestrians
+    this.wayIds = []; // vehicle ways registered in the traffic network
+    this.treeGrid = new Map(); // 8 m cells -> [[x, z]] tree trunks
     this.ready = false;
     this.abort = new AbortController();
     this.disposables = [];
@@ -373,6 +308,13 @@ export class World {
     this.seedPoint = { x: 0, z: 0 };
     this.root = new THREE.Group();
     scene.add(this.root);
+    this.traffic = new Traffic(this.root);
+  }
+
+  disposeTile(t) {
+    t.dispose();
+    for (const id of t.wayIds) this.traffic.releaseWay(id);
+    t.wayIds = [];
   }
 
   heightAt(x, z) { return this.terrain.height(x, z); }
@@ -380,6 +322,7 @@ export class World {
   reset(projection) {
     for (const t of this.tiles.values()) t.dispose();
     this.tiles.clear();
+    this.traffic.clear();
     this.queue = [];
     this.proj = projection;
     this.terrain = new Terrain(projection);
@@ -413,7 +356,7 @@ export class World {
     // unload far tiles
     for (const [key, t] of this.tiles) {
       if (Math.abs(t.cx - px) > TILE * 2.6 || Math.abs(t.cz - pz) > TILE * 2.6) {
-        t.dispose();
+        this.disposeTile(t);
         this.tiles.delete(key);
       }
     }
@@ -430,6 +373,7 @@ export class World {
       t.far.visible = !near;
     }
     this.updateActors(dt);
+    this.traffic.update(dt, car, (x, z) => this.heightAt(x, z));
     const loading = this.active + this.queue.length;
     this.onStatus(loading ? `Loading map data… (${loading})` : this.errors ? 'Some map data failed to load (retrying while you drive)' : '');
   }
@@ -447,7 +391,7 @@ export class World {
     }
   }
 
-  addActors(tile, vehiclePaths, walkingPaths) {
+  addActors(tile, vehicleWays, walkingPaths) {
     const urban = Math.min(1, tile.buildings.length / 45);
     const tileSeed = tile.i * 73856093 ^ tile.j * 19349663;
     const place = (path, length, d, point, makeActor, seed) => {
@@ -493,28 +437,20 @@ export class World {
         k++;
       }
     };
-    const makeCar = (seed) => {
-      const choice = hash(seed + 9);
-      let type = 'car', color = [0x435d70, 0x77716a, 0x52654d, 0x9b3d34, 0xd4d0c8][Math.floor(hash(seed + 11) * 5)];
-      if (choice >= 0.99) { type = 'taxi'; color = 0xffd72e; }
-      else if (choice >= 0.95) { type = 'doubleCoach'; color = hash(seed + 13) < 0.5 ? 0x1767b1 : 0xb52832; }
-      else if (choice >= 0.89) { type = 'singleCoach'; color = 0xf0c72f; }
-      else if (choice >= 0.78) { type = 'truck'; color = 0xbab9b1; }
-      return { mesh: buildVehicle(type, color), speed: (type === 'truck' || type.includes('Coach') ? 7 : 9) + hash(seed + 15) * 7 };
-    };
     const pedestrianColors = [0x314e70, 0x793f38, 0x536846, 0x50435e, 0x9a7046];
     const makePedestrian = (seed) => ({
       mesh: buildPedestrian(pedestrianColors[Math.floor(hash(seed + 17) * pedestrianColors.length)]),
       speed: 0.8 + hash(seed + 19) * 0.8,
     });
-    const cars = prepared(vehiclePaths), walkers = prepared(walkingPaths);
-    spawn(cars, (320 - urban * 220) / CAR_DENSITY, 36 * CAR_DENSITY, makeCar);
+    const walkers = prepared(walkingPaths);
+    const s = this.seedPoint;
+    const own = (x, z) => Math.floor(x / TILE) === tile.i && Math.floor(z / TILE) === tile.j;
+    this.traffic.spawnTile(vehicleWays, tileSeed, (320 - urban * 220) / CAR_DENSITY, 36 * CAR_DENSITY, own,
+      s && { x: s.x, z: s.z, r: SEED_RADIUS, n: SEED_CARS });
     spawn(walkers, (420 - urban * 300) / PEDESTRIAN_DENSITY, 24 * PEDESTRIAN_DENSITY, makePedestrian);
     // seed traffic around the start point so the first view is not empty
-    const s = this.seedPoint;
     if (s) {
       const near = { x: s.x, z: s.z, r: SEED_RADIUS };
-      scatter(cars, SEED_CARS, 303, makeCar, near);
       scatter(walkers, SEED_PEDESTRIANS, 404, makePedestrian, near);
     }
   }
@@ -529,6 +465,7 @@ export class World {
         this.terrain.ensure(a.lat, a.lon, b.lat, b.lon).catch(() => {}),
         fetchOsm(a.lat, a.lon, b.lat, b.lon, tile.abort.signal),
       ]);
+      if (tile.abort.signal.aborted) return;
       this.build(tile, data.elements);
       tile.elements = data.elements;
       tile.source = data.source;
@@ -539,7 +476,7 @@ export class World {
         console.warn('tile failed', e);
         this.errors++;
         this.tiles.delete(`${tile.i},${tile.j}`);
-        tile.dispose();
+        this.disposeTile(tile);
       }
     } finally {
       this.active--;
@@ -559,7 +496,7 @@ export class World {
     const wallsMb = new MeshBuilder(), roofsMb = new MeshBuilder();
     const treePos = [];
     const woods = [];
-    const vehiclePaths = [], walkingPaths = [];
+    const vehicleWays = [], walkingPaths = [];
 
     for (const el of elements) {
       const tags = el.tags || {};
@@ -582,11 +519,15 @@ export class World {
       } else if (tags.highway) {
         const def = ROADS[tags.highway];
         if (!def) continue;
-        const width = parseFloat(tags.width) > 0 ? Math.min(parseFloat(tags.width), 30) : def[0];
+        const layout = roadLayout(tags, def[0]);
+        const width = layout.width;
         const asphalt = new THREE.Color(tags.surface && /unpaved|dirt|ground|gravel|grass/.test(tags.surface) ? 0x7a6a50 : def[1]);
         const layerLift = tags.layer ? Math.max(0, Math.min(2, +tags.layer)) * 0.02 : 0;
         addRibbon(roadsMb, pts, width, 0.06 + layerLift, asphalt);
-        if (!/^(footway|path|pedestrian|cycleway|bridleway|track)$/.test(tags.highway)) vehiclePaths.push(pts);
+        if (!/^(footway|path|pedestrian|cycleway|bridleway|track)$/.test(tags.highway)) {
+          const way = this.traffic.addWay(el, pts, tags, layout);
+          if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); }
+        }
         if (/^(footway|path|pedestrian)$/.test(tags.highway)) walkingPaths.push(pts);
         else if (width >= 5 && tags.sidewalk !== 'no') {
           walkingPaths.push(offsetPath(pts, width / 2 + 1.8), offsetPath(pts, -width / 2 - 1.8));
@@ -613,7 +554,7 @@ export class World {
       }
     }
 
-    this.addActors(tile, vehiclePaths, walkingPaths);
+    this.addActors(tile, vehicleWays, walkingPaths);
 
     // trees from forests: scatter deterministically
     let scattered = 0;
@@ -784,6 +725,9 @@ export class World {
     const col = new THREE.Color();
     for (let i = 0; i < n; i++) {
       const [x, z, id] = treePos[i];
+      const cell = `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
+      if (!tile.treeGrid.has(cell)) tile.treeGrid.set(cell, []);
+      tile.treeGrid.get(cell).push([x, z]);
       const r = hash(id * 13 + i);
       const th = 7 + r * 6;
       const crownR = 2 + r * 1.8;
@@ -817,6 +761,33 @@ export class World {
     };
     return t ? check(t) : false;
   }
+
+  // Would the player's car at (x, z, heading), moving forward (dir > 0) or backward (dir < 0), hit a tree or a pedestrian?
+  hitsObstacle(x, z, heading, dir) {
+    if (!dir) return false;
+    const fx = -Math.sin(heading), fz = -Math.cos(heading);
+    const test = (ox, oz, r) => {
+      const dx = ox - x, dz = oz - z, f = dx * fx + dz * fz, l = dx * -fz + dz * fx;
+      return Math.abs(l) < PLAYER_SIZE.hw + r && Math.abs(f) < PLAYER_SIZE.hl + r && f * dir > 0.3;
+    };
+    for (let cx = Math.floor((x - 3) / 8); cx <= Math.floor((x + 3) / 8); cx++) {
+      for (let cz = Math.floor((z - 3) / 8); cz <= Math.floor((z + 3) / 8); cz++) {
+        const trees = this.tileAt(cx * 8 + 4, cz * 8 + 4)?.treeGrid.get(`${cx},${cz}`);
+        if (trees && trees.some(([tx, tz]) => test(tx, tz, 0.35))) return true;
+      }
+    }
+    for (const tile of this.tiles.values()) {
+      if (Math.abs(tile.cx - x) > TILE || Math.abs(tile.cz - z) > TILE) continue;
+      for (const a of tile.actors) {
+        const p = a.mesh.position;
+        if (Math.abs(p.x - x) < 4 && Math.abs(p.z - z) < 4 && test(p.x, p.z, 0.3)) return true;
+      }
+    }
+    return false;
+  }
+
+  // Player vs. traffic collision (see Traffic.collidePlayer).
+  collideTraffic(car) { return this.traffic.collidePlayer(car); }
 
   nearestRoad(x, z, radius = 300) {
     let best = null, bd = radius;

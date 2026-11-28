@@ -75,10 +75,20 @@ function buildCar() {
     car.userData.wheels.push(w);
   }
   const head = new THREE.MeshStandardMaterial({ color: 0xffffee, emissive: 0xffffcc, emissiveIntensity: 1.5 });
-  const tail = new THREE.MeshStandardMaterial({ color: 0xff2020, emissive: 0xff0000, emissiveIntensity: 1.2 });
+  const tail = new THREE.MeshStandardMaterial({ color: 0xff2020, emissive: 0xff0000, emissiveIntensity: 0.6 });
+  car.userData.tail = tail;
   for (const x of [-0.6, 0.6]) {
     add(new THREE.BoxGeometry(0.4, 0.15, 0.06), head, x, 0.68, -2.12);
     add(new THREE.BoxGeometry(0.4, 0.15, 0.06), tail, x, 0.68, 2.12);
+  }
+  // turn signals: front and rear corners plus a repeater on each side (left = -x)
+  car.userData.blinkers = {};
+  for (const side of [-1, 1]) {
+    const mat = new THREE.MeshStandardMaterial({ color: 0xff9a1a, emissive: 0xff8800, emissiveIntensity: 0 });
+    car.userData.blinkers[side < 0 ? 'left' : 'right'] = mat;
+    add(new THREE.BoxGeometry(0.1, 0.13, 0.06), mat, side * 0.85, 0.68, -2.12);
+    add(new THREE.BoxGeometry(0.1, 0.13, 0.06), mat, side * 0.85, 0.68, 2.12);
+    add(new THREE.BoxGeometry(0.04, 0.08, 0.2), mat, side * 0.91, 0.75, -1.4);
   }
   return car;
 }
@@ -88,13 +98,15 @@ scene.add(carMesh);
 // ---------- state ----------
 let proj = new Projection(DEFAULT.lat, DEFAULT.lon);
 const world = new World(scene, proj, (s) => { $('status').textContent = s; });
-const car = { x: 0, y: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0 };
+const car = { x: 0, y: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0, vx: 0, vz: 0, spin: 0, braking: false };
+const turn = { left: 0, right: 0, idle: 0 }; // accumulated heading change of the current turn
 const downloadedTiles = new Set();
 let pendingSnap = true;
 let arrival = { wait: 0, elapsed: 0 };
 
 function placeCar(x, z, heading) {
   car.x = x; car.z = z; car.heading = heading; car.speed = 0; car.steer = 0; car.pitch = 0;
+  car.vx = car.vz = car.spin = 0;
 }
 
 function goTo(place) {
@@ -114,7 +126,7 @@ const input = $('placeInput');
 window.addEventListener('keydown', (e) => {
   if (!dialog.classList.contains('hidden')) { if (e.key === 'Escape') closeDialog(); return; }
   if (e.code === 'KeyP') { e.preventDefault(); openDialog(); return; }
-  if (e.code === 'KeyR') { pendingSnap = true; car.speed = 0; return; }
+  if (e.code === 'KeyR') { pendingSnap = true; car.speed = car.vx = car.vz = car.spin = 0; return; }
   keys.add(e.code);
   if (e.code === 'Space') e.preventDefault();
 });
@@ -183,6 +195,7 @@ function simulate(dt) {
   else if (back) car.speed -= (car.speed > 0 ? 25 : 8) * dt;
   else car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), (2 + Math.abs(car.speed) * 0.05) * dt);
   if (keys.has('Space')) car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), 30 * dt);
+  car.braking = keys.has('Space') || (back && car.speed > 0.3) || (fwd && car.speed < -0.3);
   car.speed = Math.max(-8, car.speed);
   if (car.speed > maxSpeed) car.speed = Math.max(maxSpeed, car.speed - 40 * dt);
 
@@ -190,18 +203,51 @@ function simulate(dt) {
   const target = (left ? 1 : 0) * maxSteer - (right ? 1 : 0) * maxSteer;
   car.steer += (target - car.steer) * Math.min(1, dt * 8);
 
-  car.heading += (car.speed * Math.tan(car.steer) / WHEELBASE) * dt;
+  const turnRate = car.speed * Math.tan(car.steer) / WHEELBASE;
+  car.heading += (turnRate + car.spin) * dt;
+  car.spin -= Math.sign(car.spin) * Math.min(Math.abs(car.spin), 3 * dt);
+  trackTurn(turnRate * dt, dt);
   const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
   const nx = car.x + fx * car.speed * dt, nz = car.z + fz * car.speed * dt;
   const frontHit = world.hitsBuilding(nx + fx * 2.1, nz + fz * 2.1);
   const rearHit = world.hitsBuilding(nx - fx * 2.1, nz - fz * 2.1);
-  if (frontHit || rearHit) car.speed *= -0.25;
+  // trees and pedestrians stop the car just like houses
+  if (frontHit || rearHit || world.hitsObstacle(nx, nz, car.heading, Math.sign(car.speed))) car.speed *= -0.25;
   else { car.x = nx; car.z = nz; }
+  // sliding after hitting another vehicle
+  const slide = Math.hypot(car.vx, car.vz);
+  if (slide > 0) {
+    const sx = car.x + car.vx * dt, sz = car.z + car.vz * dt;
+    if (world.hitsBuilding(sx, sz)) car.vx = car.vz = 0;
+    else { car.x = sx; car.z = sz; }
+    const k = Math.max(0, slide - 7 * dt) / slide;
+    car.vx *= k; car.vz *= k;
+  }
+  world.collideTraffic(car);
   const hf = world.heightAt(car.x + fx * 2.1, car.z + fz * 2.1), hb = world.heightAt(car.x - fx * 2.1, car.z - fz * 2.1);
   car.y = (hf + hb) / 2;
   car.pitch += (Math.atan2(hf - hb, 4.2) - car.pitch) * Math.min(1, dt * 10);
   const slope = Math.sin(car.pitch);
   car.speed -= slope * 9.81 * 0.6 * dt;
+}
+
+// Blinker: on once the car has turned more than 30° to one side, off shortly after the turn ends.
+const BLINK_ANGLE = Math.PI / 6;
+function trackTurn(dh, dt) {
+  if (Math.abs(car.steer) > 0.02 && Math.abs(dh) > 1e-5) {
+    turn.idle = 0;
+    if (dh > 0) { turn.left += dh; turn.right = 0; } else { turn.right -= dh; turn.left = 0; }
+  } else if ((turn.idle += dt) > 0.6) {
+    turn.left = turn.right = 0;
+  }
+}
+
+function updateLights(now) {
+  const { tail, blinkers } = carMesh.userData;
+  tail.emissiveIntensity = car.braking ? 4 : 0.6;
+  const on = (now % 700) < 350;
+  blinkers.left.emissiveIntensity = turn.left > BLINK_ANGLE && on ? 3 : 0;
+  blinkers.right.emissiveIntensity = turn.right > BLINK_ANGLE && on ? 3 : 0;
 }
 
 function snapToRoad() {
@@ -330,6 +376,7 @@ function frame(now) {
   carMesh.rotation.order = 'YXZ';
   carMesh.rotation.set(car.pitch, car.heading, 0);
   for (const w of carMesh.userData.wheels) w.rotation.x -= car.speed * dt / 0.34;
+  updateLights(now);
 
   const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
   const dist = 8 + Math.min(Math.abs(car.speed) * 0.12, 8);
