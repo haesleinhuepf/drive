@@ -1,1 +1,50 @@
 # drive
+
+A 3D driving game that runs entirely in your browser – no server side backend.
+Streets, houses, trees, parks and water are generated on the fly from [OpenStreetMap](https://www.openstreetmap.org) data
+(loaded client-side via the Overpass API) and rendered with [three.js](https://threejs.org).
+You start in the inner city of Leipzig, Germany, but you can drive anywhere on earth.
+
+![Screenshot](docs/screenshot.png)
+
+## Play
+
+Once published with GitHub Pages (Settings → Pages → Deploy from branch, root folder) the game is available at
+<https://haesleinhuepf.github.io/drive/>.
+
+To run it locally, serve the folder with any static web server, e.g.
+
+```
+python3 -m http.server 8000
+```
+
+and open <http://localhost:8000>. (ES modules require http, opening `index.html` as a file does not work.)
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `W` / `S` | accelerate / brake & reverse |
+| `A` / `D` | steer left / right |
+| `SHIFT` | turbo – makes the car super fast |
+| `SPACE` | handbrake |
+| `R` | put the car back on the nearest road |
+| `P` or the *Change place* button | open the dialog to travel to any place (name, address or `lat, lon`) |
+
+On a smartphone or tablet, on-screen buttons appear (◀ ▶ to steer, ▲ ▼ for gas and brake, TURBO).
+
+A place can also be given in the URL: `?lat=48.8584&lon=2.2945`.
+
+## Rendering
+
+* The world is streamed in tiles of 600 m around (and ahead of) the car; the map is unlimited.
+* Level of detail: tiles close to the car are drawn in detail (window facades, sidewalks, lane markings, shadows,
+  detailed trees); distant tiles use simple, cheap geometry and fade into the fog and sky.
+* Elevation: terrain height comes from the public Terrarium elevation tiles (loaded client-side). Streets, buildings and trees follow the terrain, the car pitches with the slope and slows down uphill.
+* Building heights come from OSM tags (`height`, `building:levels`), colours from `building:colour` where available.
+* Buildings are solid – the car collides with them.
+
+## Credits
+
+Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, geocoding by Nominatim,
+rendering by [three.js](https://threejs.org) (MIT, bundled in `vendor/`).
