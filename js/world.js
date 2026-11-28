@@ -1,0 +1,564 @@
+import * as THREE from 'three';
+import { fetchOsm } from './osm.js';
+
+export const TILE = 600;
+const NEAR_DIST = 380; // tiles closer than this get the detailed (near) representation
+
+const ROADS = {
+  motorway: [14, 0x3b3e43], motorway_link: [8, 0x3b3e43],
+  trunk: [12, 0x3b3e43], trunk_link: [7, 0x3b3e43],
+  primary: [11, 0x3d4045], primary_link: [7, 0x3d4045],
+  secondary: [9, 0x404348], secondary_link: [6, 0x404348],
+  tertiary: [8, 0x44474c], tertiary_link: [6, 0x44474c],
+  residential: [6.5, 0x484b50], unclassified: [6.5, 0x484b50], living_street: [5.5, 0x55585c],
+  service: [4, 0x4d5055], track: [3.5, 0x7a6a50], pedestrian: [5, 0x9d958a],
+  footway: [2.2, 0x9d958a], path: [1.8, 0x8a7d66], cycleway: [2.4, 0x8f5d55], bridleway: [2, 0x8a7d66],
+};
+const BUILDING_COLORS = [0xd9cdb8, 0xc9b79c, 0xe0d5c0, 0xb9a58e, 0xcfc4b0, 0xd8c2a8, 0xa89684, 0xe3dccf, 0xc4a27d, 0xbfb6a5];
+const ROOF_COLORS = [0x8a4b3a, 0x6b3b30, 0x5d5d63, 0x7a4a3b, 0x4f4f55, 0x9a5a45];
+const LANDUSE = {
+  forest: 0x3f6b3a, wood: 0x3f6b3a, grass: 0x6f9a52, meadow: 0x7da35a, park: 0x6a9a50, garden: 0x6f9a55,
+  recreation_ground: 0x78a45a, village_green: 0x6f9a52, cemetery: 0x61875a, farmland: 0x9aa862,
+  pitch: 0x5b9a5a, playground: 0x9aa088, golf_course: 0x72a85a,
+  residential: 0x8e9086, industrial: 0x8b8a86, commercial: 0x92918c, retail: 0x92918c,
+};
+
+function hash(n) {
+  let h = Math.imul(n | 0, 0x9e3779b1) ^ 0x85ebca6b;
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h ^= h >>> 12;
+  return (h >>> 0) / 4294967296;
+}
+
+function parseHeight(v) {
+  if (!v) return NaN;
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function signedArea(p) {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) {
+    const q = p[(i + 1) % p.length];
+    a += p[i][0] * q[1] - q[0] * p[i][1];
+  }
+  return a / 2;
+}
+
+function pointInPolygon(x, z, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if (a[1] > z !== b[1] > z && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+// Accumulates non-indexed triangles with per-vertex colours.
+class MeshBuilder {
+  constructor() { this.pos = []; this.col = []; this.uv = []; }
+  tri(a, b, c, color, uvs) {
+    this.pos.push(...a, ...b, ...c);
+    for (let i = 0; i < 3; i++) this.col.push(color.r, color.g, color.b);
+    if (uvs) this.uv.push(...uvs);
+    else this.uv.push(0, 0, 0, 0, 0, 0);
+  }
+  get empty() { return this.pos.length === 0; }
+  build() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    return g;
+  }
+}
+
+function dedupe(pts) {
+  const out = [];
+  for (const p of pts) {
+    const l = out[out.length - 1];
+    if (!l || Math.hypot(p[0] - l[0], p[1] - l[1]) > 0.05) out.push(p);
+  }
+  return out;
+}
+
+// Flat ribbon along a polyline with mitered joints.
+function addRibbon(mb, pts, width, y, color) {
+  pts = dedupe(pts);
+  const n = pts.length;
+  if (n < 2) return;
+  const segN = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = pts[i + 1][0] - pts[i][0], dz = pts[i + 1][1] - pts[i][1];
+    const l = Math.hypot(dx, dz);
+    segN.push([-dz / l, dx / l]);
+  }
+  const L = [], R = [];
+  for (let i = 0; i < n; i++) {
+    let nx, nz, s = 1;
+    if (i === 0) [nx, nz] = segN[0];
+    else if (i === n - 1) [nx, nz] = segN[n - 2];
+    else {
+      const a = segN[i - 1], b = segN[i];
+      nx = a[0] + b[0]; nz = a[1] + b[1];
+      const l = Math.hypot(nx, nz) || 1;
+      nx /= l; nz /= l;
+      const d = nx * a[0] + nz * a[1];
+      s = Math.min(2, 1 / Math.max(d, 0.5));
+    }
+    const h = (width / 2) * s;
+    L.push([pts[i][0] + nx * h, y, pts[i][1] + nz * h]);
+    R.push([pts[i][0] - nx * h, y, pts[i][1] - nz * h]);
+  }
+  for (let i = 0; i < n - 1; i++) {
+    mb.tri(L[i], L[i + 1], R[i], color);
+    mb.tri(R[i], L[i + 1], R[i + 1], color);
+  }
+}
+
+function addDashes(mb, pts, width, y, color, dash, gap) {
+  let carry = 0;
+  let on = true;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    if (len < 0.01) continue;
+    const dx = (x1 - x0) / len, dz = (z1 - z0) / len;
+    let t = 0;
+    while (t < len) {
+      const remaining = (on ? dash : gap) - carry;
+      const step = Math.min(remaining, len - t);
+      if (on) addRibbon(mb, [[x0 + dx * t, z0 + dz * t], [x0 + dx * (t + step), z0 + dz * (t + step)]], width, y, color);
+      t += step;
+      carry += step;
+      if (carry >= (on ? dash : gap) - 1e-6) { carry = 0; on = !on; }
+    }
+  }
+}
+
+function addPolygonFlat(mb, poly, y, color) {
+  let pts = poly.slice();
+  if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
+  pts = dedupe(pts);
+  if (pts.length < 3) return;
+  const v2 = pts.map((p) => new THREE.Vector2(p[0], p[1]));
+  let tris;
+  try { tris = THREE.ShapeUtils.triangulateShape(v2, []); } catch (e) { return; }
+  for (const t of tris) {
+    const a = pts[t[0]], b = pts[t[1]], c = pts[t[2]];
+    const cross = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
+    const A = [a[0], y, a[1]], B = [b[0], y, b[1]], C = [c[0], y, c[1]];
+    if (cross >= 0) mb.tri(A, B, C, color); else mb.tri(A, C, B, color);
+  }
+}
+
+let facadeTexture = null;
+function getFacadeTexture() {
+  if (facadeTexture) return facadeTexture;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f2efe9';
+  g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 600; i++) {
+    g.fillStyle = `rgba(0,0,0,${Math.random() * 0.04})`;
+    g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+  }
+  g.fillStyle = '#ddd8cf';
+  g.fillRect(0, 118, 128, 10); // floor slab
+  g.fillStyle = '#e9e6df';
+  g.fillRect(26, 22, 76, 84); // frame
+  const grad = g.createLinearGradient(0, 28, 0, 100);
+  grad.addColorStop(0, '#9fb7cc');
+  grad.addColorStop(1, '#3d5163');
+  g.fillStyle = grad;
+  g.fillRect(32, 28, 64, 72);
+  g.fillStyle = '#e9e6df';
+  g.fillRect(62, 28, 4, 72);
+  g.fillRect(32, 62, 64, 4);
+  g.fillStyle = '#c9c4ba';
+  g.fillRect(24, 106, 80, 5); // sill
+  facadeTexture = new THREE.CanvasTexture(c);
+  facadeTexture.wrapS = facadeTexture.wrapT = THREE.RepeatWrapping;
+  facadeTexture.colorSpace = THREE.SRGBColorSpace;
+  facadeTexture.anisotropy = 8;
+  return facadeTexture;
+}
+
+let groundTexture = null;
+export function getGroundTexture() {
+  if (groundTexture) return groundTexture;
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 5000; i++) {
+    const v = 110 + Math.random() * 50;
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  }
+  groundTexture = new THREE.CanvasTexture(c);
+  groundTexture.wrapS = groundTexture.wrapT = THREE.RepeatWrapping;
+  groundTexture.anisotropy = 8;
+  return groundTexture;
+}
+
+const materials = {
+  get wallNear() {
+    return (this._wn ||= new THREE.MeshStandardMaterial({ vertexColors: true, map: getFacadeTexture(), roughness: 0.85 }));
+  },
+  get wallFar() { return (this._wf ||= new THREE.MeshLambertMaterial({ vertexColors: true })); },
+  get roofNear() { return (this._rn ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })); },
+  get roofFar() { return (this._rf ||= new THREE.MeshLambertMaterial({ vertexColors: true })); },
+  get flatNear() { return (this._fn ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })); },
+  get flatFar() { return (this._ff ||= new THREE.MeshLambertMaterial({ vertexColors: true })); },
+  get water() { return (this._w ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0.3 })); },
+  get trunk() { return (this._t ||= new THREE.MeshLambertMaterial({ color: 0x5a4030 })); },
+  get crownNear() { return (this._cn ||= new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true })); },
+  get crownFar() { return (this._cf ||= new THREE.MeshLambertMaterial({ color: 0xffffff })); },
+};
+
+const geoms = {
+  get trunk() { return (this._t ||= new THREE.CylinderGeometry(0.18, 0.3, 1, 6).translate(0, 0.5, 0)); },
+  get crownNear() { return (this._cn ||= new THREE.IcosahedronGeometry(1, 1).translate(0, 0, 0)); },
+  get crownFar() { return (this._cf ||= new THREE.ConeGeometry(1, 2, 5).translate(0, 1, 0)); },
+};
+
+class Tile {
+  constructor(i, j) {
+    this.i = i; this.j = j;
+    this.cx = (i + 0.5) * TILE;
+    this.cz = (j + 0.5) * TILE;
+    this.near = new THREE.Group();
+    this.far = new THREE.Group();
+    this.group = new THREE.Group();
+    this.group.add(this.near, this.far);
+    this.buildings = []; // { poly, bbox }
+    this.roadSegs = []; // [x0,z0,x1,z1]
+    this.ready = false;
+    this.abort = new AbortController();
+    this.disposables = [];
+  }
+  dispose() {
+    this.abort.abort();
+    for (const d of this.disposables) d.dispose();
+    this.group.removeFromParent();
+  }
+}
+
+export class World {
+  constructor(scene, projection, onStatus) {
+    this.scene = scene;
+    this.proj = projection;
+    this.onStatus = onStatus || (() => {});
+    this.tiles = new Map();
+    this.queue = [];
+    this.active = 0;
+    this.errors = 0;
+    this.root = new THREE.Group();
+    scene.add(this.root);
+  }
+
+  reset(projection) {
+    for (const t of this.tiles.values()) t.dispose();
+    this.tiles.clear();
+    this.queue = [];
+    this.proj = projection;
+  }
+
+  tileAt(x, z) { return this.tiles.get(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`); }
+
+  isTileReady(x, z) { const t = this.tileAt(x, z); return !!(t && t.ready); }
+
+  update(car, px, pz, dt) {
+    const ahead = Math.min(car.speed * 2, 450);
+    const fx = px + Math.sin(car.heading) * ahead * -1;
+    const fz = pz + Math.cos(car.heading) * ahead * -1;
+    const ci = Math.floor(fx / TILE), cj = Math.floor(fz / TILE);
+    const wanted = [];
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) wanted.push([ci + di, cj + dj]);
+    const oi = Math.floor(px / TILE), oj = Math.floor(pz / TILE);
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) wanted.push([oi + di, oj + dj]);
+    for (const [i, j] of wanted) {
+      const key = `${i},${j}`;
+      if (!this.tiles.has(key)) {
+        const t = new Tile(i, j);
+        this.tiles.set(key, t);
+        this.root.add(t.group);
+        this.queue.push(t);
+      }
+    }
+    // unload far tiles
+    for (const [key, t] of this.tiles) {
+      if (Math.abs(t.cx - px) > TILE * 2.6 || Math.abs(t.cz - pz) > TILE * 2.6) {
+        t.dispose();
+        this.tiles.delete(key);
+      }
+    }
+    this.queue = this.queue.filter((t) => this.tiles.get(`${t.i},${t.j}`) === t);
+    this.queue.sort((a, b) => Math.hypot(a.cx - px, a.cz - pz) - Math.hypot(b.cx - px, b.cz - pz));
+    while (this.active < 2 && this.queue.length) this.load(this.queue.shift());
+
+    // level of detail
+    for (const t of this.tiles.values()) {
+      const dx = Math.max(Math.abs(px - t.cx) - TILE / 2, 0);
+      const dz = Math.max(Math.abs(pz - t.cz) - TILE / 2, 0);
+      const near = Math.hypot(dx, dz) < NEAR_DIST;
+      t.near.visible = near;
+      t.far.visible = !near;
+    }
+    const loading = this.active + this.queue.length;
+    this.onStatus(loading ? `Loading map data… (${loading})` : this.errors ? 'Some map data failed to load (retrying while you drive)' : '');
+  }
+
+  async load(tile) {
+    this.active++;
+    try {
+      const a = this.proj.toGeo(tile.i * TILE, (tile.j + 1) * TILE);
+      const b = this.proj.toGeo((tile.i + 1) * TILE, tile.j * TILE);
+      const elements = await fetchOsm(a.lat, a.lon, b.lat, b.lon, tile.abort.signal);
+      this.build(tile, elements);
+      tile.ready = true;
+      this.errors = 0;
+    } catch (e) {
+      if (e.name !== 'AbortError') {
+        console.warn('tile failed', e);
+        this.errors++;
+        this.tiles.delete(`${tile.i},${tile.j}`);
+        tile.dispose();
+      }
+    } finally {
+      this.active--;
+    }
+  }
+
+  build(tile, elements) {
+    const P = this.proj;
+    const own = (x, z) => Math.floor(x / TILE) === tile.i && Math.floor(z / TILE) === tile.j;
+
+    const landFar = new MeshBuilder(), landNear = new MeshBuilder();
+    const water = new MeshBuilder();
+    const roadsMb = new MeshBuilder(); // used by near and far
+    const detail = new MeshBuilder(); // sidewalks & markings (near only)
+    const wallsMb = new MeshBuilder(), roofsMb = new MeshBuilder();
+    const treePos = [];
+    const woods = [];
+
+    for (const el of elements) {
+      const tags = el.tags || {};
+      if (el.type === 'node') {
+        if (tags.natural === 'tree') {
+          const [x, z] = P.toLocal(el.lat, el.lon);
+          treePos.push([x, z, el.id]);
+        }
+        continue;
+      }
+      if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) continue;
+      const pts = el.geometry.map((g) => P.toLocal(g.lat, g.lon));
+
+      if (tags.building) {
+        if (!own(pts[0][0], pts[0][1]) || pts.length < 4) continue;
+        this.addBuilding(tile, el, tags, pts, wallsMb, roofsMb);
+      } else if (tags.highway) {
+        const def = ROADS[tags.highway];
+        if (!def) continue;
+        const width = parseFloat(tags.width) > 0 ? Math.min(parseFloat(tags.width), 30) : def[0];
+        const asphalt = new THREE.Color(tags.surface && /unpaved|dirt|ground|gravel|grass/.test(tags.surface) ? 0x7a6a50 : def[1]);
+        const layerLift = tags.layer ? Math.max(0, Math.min(2, +tags.layer)) * 0.02 : 0;
+        addRibbon(roadsMb, pts, width, 0.06 + layerLift, asphalt);
+        const major = width >= 8;
+        if (width >= 5 && !/pedestrian/.test(tags.highway)) addRibbon(detail, pts, width + 3.6, 0.04, new THREE.Color(0x8d8c88));
+        if (major && !/motorway/.test(tags.highway)) addDashes(detail, pts, 0.18, 0.08 + layerLift, new THREE.Color(0xe8e8e0), 3, 5);
+        if (/motorway|trunk/.test(tags.highway)) {
+          addRibbon(detail, pts, width + 0.6, 0.065, new THREE.Color(0xdedede));
+          addRibbon(detail, pts, width - 0.6, 0.07, asphalt);
+        }
+        for (let k = 0; k < pts.length - 1; k++) tile.roadSegs.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], width]);
+      } else if (tags.waterway) {
+        addRibbon(water, pts, tags.waterway === 'river' ? 12 : tags.waterway === 'canal' ? 8 : 2.5, 0.03, new THREE.Color(0x3b6e92));
+      } else if (tags.natural === 'water') {
+        if (own(pts[0][0], pts[0][1])) addPolygonFlat(water, pts, 0.03, new THREE.Color(0x3b6e92));
+      } else {
+        const kind = tags.landuse || tags.leisure || tags.natural;
+        const col = LANDUSE[kind];
+        if (col === undefined || !own(pts[0][0], pts[0][1])) continue;
+        const isWood = kind === 'forest' || kind === 'wood';
+        const y = ['residential', 'industrial', 'commercial', 'retail'].includes(kind) ? 0.005 : 0.01;
+        addPolygonFlat(landFar, pts, y, new THREE.Color(col));
+        if (isWood) woods.push(pts);
+      }
+    }
+
+    // trees from forests: scatter deterministically
+    let scattered = 0;
+    for (const poly of woods) {
+      const area = Math.abs(signedArea(poly));
+      let count = Math.min(Math.floor(area / 90), 900);
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const p of poly) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1]); }
+      for (let k = 0, tries = 0; k < count && tries < count * 4 && scattered < 3000; tries++) {
+        const x = minX + hash(tile.i * 7919 + tries * 31 + 1 + Math.round(area)) * (maxX - minX);
+        const z = minZ + hash(tile.j * 104729 + tries * 17 + 3 + Math.round(area)) * (maxZ - minZ);
+        if (pointInPolygon(x, z, poly) && own(x, z)) { treePos.push([x, z, tries + scattered]); k++; scattered++; }
+      }
+    }
+
+    const disp = (o) => { tile.disposables.push(o); return o; };
+    const addMesh = (group, geom, mat, shadow = false, receive = true) => {
+      const m = new THREE.Mesh(disp(geom), mat);
+      m.castShadow = shadow;
+      m.receiveShadow = receive;
+      group.add(m);
+      return m;
+    };
+
+    // flat ground layers (landuse is simple in both LODs)
+    if (!landFar.empty) {
+      const g = disp(landFar.build());
+      for (const grp of [tile.near, tile.far]) {
+        const m = new THREE.Mesh(g, grp === tile.near ? materials.flatNear : materials.flatFar);
+        m.receiveShadow = grp === tile.near;
+        grp.add(m);
+      }
+    }
+    if (!water.empty) {
+      const g = disp(water.build());
+      for (const grp of [tile.near, tile.far]) grp.add(new THREE.Mesh(g, grp === tile.near ? materials.water : materials.flatFar));
+    }
+    if (!roadsMb.empty) {
+      const g = disp(roadsMb.build());
+      for (const grp of [tile.near, tile.far]) {
+        const m = new THREE.Mesh(g, grp === tile.near ? materials.flatNear : materials.flatFar);
+        m.receiveShadow = grp === tile.near;
+        grp.add(m);
+      }
+    }
+    if (!detail.empty) addMesh(tile.near, detail.build(), materials.roofNear);
+
+    if (!wallsMb.empty) {
+      const g = disp(wallsMb.build());
+      const nm = new THREE.Mesh(g, materials.wallNear);
+      nm.castShadow = nm.receiveShadow = true;
+      tile.near.add(nm);
+      tile.far.add(new THREE.Mesh(g, materials.wallFar));
+    }
+    if (!roofsMb.empty) {
+      const g = disp(roofsMb.build());
+      const nm = new THREE.Mesh(g, materials.roofNear);
+      nm.castShadow = nm.receiveShadow = true;
+      tile.near.add(nm);
+      tile.far.add(new THREE.Mesh(g, materials.roofFar));
+    }
+
+    this.addTrees(tile, treePos);
+  }
+
+  addBuilding(tile, el, tags, pts, walls, roofs) {
+    pts = dedupe(pts);
+    if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
+    if (pts.length < 3) return;
+    const area = signedArea(pts);
+    if (Math.abs(area) < 4) return;
+    if (area < 0) pts.reverse();
+
+    const r = hash(el.id);
+    const levels = parseFloat(tags['building:levels']);
+    let h = parseHeight(tags.height);
+    if (!(h > 0)) h = Number.isFinite(levels) && levels > 0 ? levels * 3.2 + 1 : 7 + r * 12;
+    let minH = parseHeight(tags.min_height);
+    if (!(minH >= 0) || minH >= h) minH = 0;
+    if (tags.building === 'garage' || tags.building === 'shed' || tags.building === 'roof') h = Math.min(h, 3.2);
+
+    let wallColor;
+    try { wallColor = tags['building:colour'] ? new THREE.Color(tags['building:colour']) : null; } catch (e) { wallColor = null; }
+    if (!wallColor) wallColor = new THREE.Color(BUILDING_COLORS[Math.floor(r * BUILDING_COLORS.length)]);
+    const roofColor = tags['roof:colour'] ? new THREE.Color(tags['roof:colour']) : new THREE.Color(ROOF_COLORS[Math.floor(hash(el.id + 1) * ROOF_COLORS.length)]);
+    const flat = !tags['roof:shape'] || tags['roof:shape'] === 'flat';
+    const topColor = flat && h > 14 ? new THREE.Color(0x6e6e70) : roofColor;
+
+    let u = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length];
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const u0 = u / 4, u1 = (u + len) / 4;
+      u += len;
+      const v0 = minH / 3.2, v1 = h / 3.2;
+      const pb = [p[0], minH, p[1]], qb = [q[0], minH, q[1]], pt = [p[0], h, p[1]], qt = [q[0], h, q[1]];
+      walls.tri(pb, qt, qb, wallColor, [u0, v0, u1, v1, u1, v0]);
+      walls.tri(pb, pt, qt, wallColor, [u0, v0, u0, v1, u1, v1]);
+    }
+    addPolygonFlat(roofs, pts, h, topColor);
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of pts) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1]); }
+    if (minH === 0) tile.buildings.push({ poly: pts, bbox: [minX, minZ, maxX, maxZ] });
+  }
+
+  addTrees(tile, treePos) {
+    const n = treePos.length;
+    if (!n) return;
+    const mk = (geom, mat) => {
+      const m = new THREE.InstancedMesh(geom, mat, n);
+      m.frustumCulled = false;
+      return m;
+    };
+    const trunkN = mk(geoms.trunk, materials.trunk);
+    const crownN = mk(geoms.crownNear, materials.crownNear);
+    const crownF = mk(geoms.crownFar, materials.crownFar);
+    trunkN.castShadow = crownN.castShadow = true;
+    crownN.receiveShadow = true;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    const col = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const [x, z, id] = treePos[i];
+      const r = hash(id * 13 + i);
+      const th = 7 + r * 6;
+      const crownR = 2 + r * 1.8;
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r * 6.28);
+      s.set(1, th * 0.45, 1); p.set(x, 0, z);
+      m.compose(p, q, s); trunkN.setMatrixAt(i, m);
+      s.set(crownR, crownR * 1.15, crownR); p.set(x, th * 0.45 + crownR * 0.8, z);
+      m.compose(p, q, s); crownN.setMatrixAt(i, m);
+      s.set(crownR, crownR * 1.6, crownR); p.set(x, th * 0.4, z);
+      m.compose(p, q, s); crownF.setMatrixAt(i, m);
+      col.setHSL(0.25 + hash(id + 5) * 0.08, 0.4 + r * 0.15, 0.22 + hash(id + 9) * 0.12);
+      crownN.setColorAt(i, col);
+      crownF.setColorAt(i, col);
+    }
+    tile.near.add(trunkN, crownN);
+    tile.far.add(crownF);
+    tile.disposables.push(trunkN, crownN, crownF);
+  }
+
+  // Is the point inside a building footprint?
+  hitsBuilding(x, z) {
+    const t = this.tileAt(x, z);
+    const check = (tile) => {
+      for (const b of tile.buildings) {
+        const bb = b.bbox;
+        if (x < bb[0] || x > bb[2] || z < bb[1] || z > bb[3]) continue;
+        if (pointInPolygon(x, z, b.poly)) return true;
+      }
+      return false;
+    };
+    return t ? check(t) : false;
+  }
+
+  nearestRoad(x, z, radius = 300) {
+    let best = null, bd = radius;
+    for (const t of this.tiles.values()) {
+      for (const s of t.roadSegs) {
+        if (s[4] < 4) continue;
+        const dx = s[2] - s[0], dz = s[3] - s[1];
+        const l2 = dx * dx + dz * dz || 1;
+        const k = Math.max(0, Math.min(1, ((x - s[0]) * dx + (z - s[1]) * dz) / l2));
+        const px = s[0] + dx * k, pz = s[1] + dz * k;
+        const d = Math.hypot(px - x, pz - z);
+        if (d < bd) { bd = d; best = { x: px, z: pz, dx, dz }; }
+      }
+    }
+    return best;
+  }
+}

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drive – OpenStreetMap 3D driving</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud">
+  <div id="place">Leipzig, Germany</div>
+  <div id="speed">0 km/h</div>
+  <div id="status">Loading map…</div>
+</div>
+
+<div id="help">
+  <b>W/S</b> accelerate / brake &nbsp; <b>A/D</b> steer &nbsp; <b>SHIFT</b> turbo &nbsp; <b>SPACE</b> handbrake &nbsp; <b>R</b> reset &nbsp; <b>P</b> change place
+</div>
+<button id="changePlace">📍 Change place</button>
+<div id="credit">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
+
+<div id="dialog" class="hidden">
+  <form id="placeForm">
+    <h2>Where do you want to drive?</h2>
+    <input id="placeInput" type="text" placeholder="Place, address or &quot;lat, lon&quot;" autocomplete="off">
+    <div id="results"></div>
+    <div class="buttons">
+      <button type="button" id="cancelPlace">Cancel</button>
+      <button type="submit">Go</button>
+    </div>
+    <div id="dialogMsg"></div>
+  </form>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

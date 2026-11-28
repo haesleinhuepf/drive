@@ -1,0 +1,21 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; font-family: system-ui, sans-serif; color: #fff; }
+#view { display: block; width: 100vw; height: 100vh; }
+#hud { position: fixed; top: 12px; left: 12px; background: rgba(0,0,0,.55); padding: 10px 14px; border-radius: 8px; }
+#place { font-size: 14px; opacity: .85; max-width: 320px; }
+#speed { font-size: 32px; font-weight: 700; }
+#status { font-size: 12px; opacity: .7; }
+#help { position: fixed; bottom: 12px; left: 12px; background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+#changePlace { position: fixed; top: 12px; right: 12px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
+#credit { position: fixed; bottom: 48px; right: 12px; font-size: 11px; background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 6px; }
+#credit a { color: #9cf; }
+#dialog { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; }
+#dialog.hidden { display: none; }
+#placeForm { background: #20252c; padding: 20px; border-radius: 10px; width: min(460px, 90vw); }
+#placeForm h2 { margin: 0 0 12px; font-size: 18px; }
+#placeInput { width: 100%; box-sizing: border-box; padding: 10px; font-size: 15px; border-radius: 6px; border: 1px solid #555; background: #111; color: #fff; }
+#results div { padding: 8px; margin-top: 4px; background: #2e353e; border-radius: 6px; cursor: pointer; font-size: 13px; }
+#results div:hover { background: #3d4752; }
+.buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.buttons button { padding: 8px 16px; border: 0; border-radius: 6px; cursor: pointer; background: #444; color: #fff; }
+.buttons button[type=submit] { background: #2d7ff9; }
+#dialogMsg { margin-top: 8px; font-size: 12px; color: #fc8; }
