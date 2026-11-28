@@ -82,6 +82,7 @@ function goTo(place) {
   proj = new Projection(place.lat, place.lon);
   world.reset(proj);
   placeCar(0, 0, 0);
+  viewTouch.yaw = 0; viewTouch.pitch = 0;
   pendingSnap = true;
   arrival = { wait: 0, elapsed: 0 };
   $('place').textContent = place.name;
@@ -92,6 +93,13 @@ function goTo(place) {
 const keys = new Set();
 const dialog = $('dialog');
 const input = $('placeInput');
+const touch = { pointer: null, x: 0, y: 0, startX: 0, startY: 0 };
+const viewTouch = { pointer: null, x: 0, y: 0, yaw: 0, pitch: 0 };
+function clearTouch() {
+  touch.pointer = null; touch.x = 0; touch.y = 0;
+  viewTouch.pointer = null;
+  $('touchStick').style.transform = '';
+}
 window.addEventListener('keydown', (e) => {
   if (!dialog.classList.contains('hidden')) { if (e.key === 'Escape') closeDialog(); return; }
   if (e.code === 'KeyP') { e.preventDefault(); openDialog(); return; }
@@ -100,9 +108,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') e.preventDefault();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('blur', () => { keys.clear(); clearTouch(); });
 
-function openDialog() { keys.clear(); dialog.classList.remove('hidden'); input.value = ''; $('results').innerHTML = ''; $('dialogMsg').textContent = ''; input.focus(); }
+function openDialog() { keys.clear(); clearTouch(); dialog.classList.remove('hidden'); input.value = ''; $('results').innerHTML = ''; $('dialogMsg').textContent = ''; input.focus(); }
 function closeDialog() { dialog.classList.add('hidden'); }
 $('changePlace').addEventListener('click', openDialog);
 $('downloadTile').addEventListener('click', () => {
@@ -139,15 +147,44 @@ $('placeForm').addEventListener('submit', async (e) => {
   }
 });
 
-// touch controls: on-screen buttons feed the same key set as the keyboard
-for (const btn of document.querySelectorAll('#touch button')) {
-  const code = btn.dataset.key;
-  const down = (e) => { e.preventDefault(); btn.setPointerCapture(e.pointerId); keys.add(code); btn.classList.add('active'); };
-  const up = () => { keys.delete(code); btn.classList.remove('active'); };
-  btn.addEventListener('pointerdown', down);
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(ev, up);
+// ---------- touch controls ----------
+const touchPad = $('touch');
+touchPad.addEventListener('pointerdown', (e) => {
+  if (touch.pointer !== null) return;
+  e.preventDefault();
+  touch.pointer = e.pointerId; touch.startX = e.clientX; touch.startY = e.clientY;
+  touchPad.setPointerCapture(e.pointerId);
+});
+touchPad.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== touch.pointer) return;
+  const radius = touchPad.clientWidth / 2;
+  const dx = (e.clientX - touch.startX) / radius, dy = (e.clientY - touch.startY) / radius;
+  const scale = Math.max(1, Math.hypot(dx, dy));
+  touch.x = dx / scale; touch.y = dy / scale;
+  $('touchStick').style.transform = `translate(${touch.x * radius}px, ${touch.y * radius}px)`;
+});
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  touchPad.addEventListener(event, (e) => {
+    if (e.pointerId !== touch.pointer) return;
+    touch.pointer = null; touch.x = 0; touch.y = 0;
+    $('touchStick').style.transform = '';
+  });
 }
-$('touch').addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch' || viewTouch.pointer !== null) return;
+  viewTouch.pointer = e.pointerId; viewTouch.x = e.clientX; viewTouch.y = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== viewTouch.pointer) return;
+  viewTouch.yaw = THREE.MathUtils.euclideanModulo(viewTouch.yaw - (e.clientX - viewTouch.x) * 0.008 + Math.PI, 2 * Math.PI) - Math.PI;
+  viewTouch.pitch = THREE.MathUtils.clamp(viewTouch.pitch + (e.clientY - viewTouch.y) * 0.008, -0.7, 1.1);
+  viewTouch.x = e.clientX; viewTouch.y = e.clientY;
+});
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(event, (e) => { if (e.pointerId === viewTouch.pointer) viewTouch.pointer = null; });
+}
+touchPad.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---------- simulation ----------
 const WHEELBASE = 2.6;
@@ -157,11 +194,13 @@ function simulate(dt) {
   const back = keys.has('KeyS') || keys.has('ArrowDown');
   const left = keys.has('KeyA') || keys.has('ArrowLeft');
   const right = keys.has('KeyD') || keys.has('ArrowRight');
+  const throttle = THREE.MathUtils.clamp((fwd ? 1 : back ? -1 : 0) - (Math.abs(touch.y) > 0.1 ? touch.y : 0), -1, 1);
+  const steering = THREE.MathUtils.clamp((left ? 1 : 0) - (right ? 1 : 0) - (Math.abs(touch.x) > 0.1 ? touch.x : 0), -1, 1);
   const maxSpeed = turbo ? 110 : 28;
   const accel = turbo ? 70 : 12;
 
-  if (fwd) car.speed += (car.speed < 0 ? 30 : accel) * dt;
-  else if (back) car.speed -= (car.speed > 0 ? 25 : 8) * dt;
+  if (throttle > 0) car.speed += (car.speed < 0 ? 30 : accel) * throttle * dt;
+  else if (throttle < 0) car.speed += (car.speed > 0 ? 25 : 8) * throttle * dt;
   else car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), (2 + Math.abs(car.speed) * 0.05) * dt);
   if (keys.has('Space')) car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), 30 * dt);
   car.braking = keys.has('Space') || (back && car.speed > 0.3) || (fwd && car.speed < -0.3);
@@ -169,7 +208,7 @@ function simulate(dt) {
   if (car.speed > maxSpeed) car.speed = Math.max(maxSpeed, car.speed - 40 * dt);
 
   const maxSteer = 0.6 / (1 + Math.abs(car.speed) / 10);
-  const target = (left ? 1 : 0) * maxSteer - (right ? 1 : 0) * maxSteer;
+  const target = steering * maxSteer;
   car.steer += (target - car.steer) * Math.min(1, dt * 8);
 
   const turnRate = car.speed * Math.tan(car.steer) / WHEELBASE;
@@ -349,8 +388,17 @@ function frame(now) {
 
   const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
   const dist = 8 + Math.min(Math.abs(car.speed) * 0.12, 8);
-  const cx = car.x - fx * dist, cz = car.z - fz * dist;
-  const target = new THREE.Vector3(cx, Math.max(car.y + 3.6 + Math.abs(car.speed) * 0.03, world.heightAt(cx, cz) + 1.8), cz);
+  if (!arrival && viewTouch.pointer === null && (Math.abs(touch.x) > 0.1 || Math.abs(touch.y) > 0.1 ||
+      keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD') ||
+      keys.has('ArrowUp') || keys.has('ArrowDown') || keys.has('ArrowLeft') || keys.has('ArrowRight'))) {
+    const blend = Math.min(1, dt * 3);
+    viewTouch.yaw *= 1 - blend;
+    viewTouch.pitch *= 1 - blend;
+  }
+  const angle = car.heading + viewTouch.yaw;
+  const cx = car.x + Math.sin(angle) * dist * Math.cos(viewTouch.pitch);
+  const cz = car.z + Math.cos(angle) * dist * Math.cos(viewTouch.pitch);
+  const target = new THREE.Vector3(cx, Math.max(car.y + 3.6 + Math.abs(car.speed) * 0.03 + dist * Math.sin(viewTouch.pitch), world.heightAt(cx, cz) + 1.8), cz);
   const look = new THREE.Vector3(car.x + fx * 6, car.y + 1.4 + Math.sin(car.pitch) * 6, car.z + fz * 6);
   if (arrival) {
     const t = arrival.elapsed / 4;
