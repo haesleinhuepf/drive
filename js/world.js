@@ -14,16 +14,15 @@ const SEED_RADIUS = 250; // extra actors around the start point after game start
 const SEED_CARS = 4; // per tile overlapping the seed circle
 const SEED_PEDESTRIANS = 6;
 
-const ROADS = {
-  motorway: [14, 0x3b3e43], motorway_link: [8, 0x3b3e43],
-  trunk: [12, 0x3b3e43], trunk_link: [7, 0x3b3e43],
-  primary: [11, 0x3d4045], primary_link: [7, 0x3d4045],
-  secondary: [9, 0x404348], secondary_link: [6, 0x404348],
-  tertiary: [8, 0x44474c], tertiary_link: [6, 0x44474c],
-  residential: [6.5, 0x484b50], unclassified: [6.5, 0x484b50], living_street: [5.5, 0x55585c],
-  service: [4, 0x4d5055], track: [3.5, 0x7a6a50], pedestrian: [5, 0x9d958a],
-  footway: [2.2, 0x9d958a], path: [1.8, 0x8a7d66], cycleway: [2.4, 0x8f5d55], bridleway: [2, 0x8a7d66],
+const ROADS = { // default carriageway widths
+  motorway: 14, motorway_link: 8, trunk: 12, trunk_link: 7, primary: 11, primary_link: 7,
+  secondary: 9, secondary_link: 6, tertiary: 8, tertiary_link: 6,
+  residential: 6.5, unclassified: 6.5, living_street: 5.5, service: 4, track: 3.5, pedestrian: 5,
+  footway: 2.2, path: 1.8, cycleway: 2.4, bridleway: 2,
 };
+const STREET_COLOR = 0x46494d; // all paved carriageways: plain dark grey
+const SIDEWALK_COLOR = 0xb4b4b0; // sidewalks, kerbs and footways: plain bright grey
+const UNPAVED_COLOR = 0x7a6a50;
 const BUILDING_COLORS = [0xd9cdb8, 0xc9b79c, 0xe0d5c0, 0xb9a58e, 0xcfc4b0, 0xd8c2a8, 0xa89684, 0xe3dccf, 0xc4a27d, 0xbfb6a5];
 const ROOF_COLORS = [0x8a4b3a, 0x6b3b30, 0x5d5d63, 0x7a4a3b, 0x4f4f55, 0x9a5a45];
 const LANDUSE = {
@@ -306,7 +305,7 @@ function addSidewalk(paving, curbMb, pts, from, to, side, y0, blocked, kerbStone
   }
   const top = y0 + CURB, bottom = -0.25;
   const P = (p, y) => [p[0], y + p[2], p[1]];
-  const kerbSide = new THREE.Color(0x9d9c97), kerbTop = new THREE.Color(0xb8b7b1), pave = new THREE.Color(0xbdb8ae);
+  const kerbSide = new THREE.Color(SIDEWALK_COLOR), kerbTop = kerbSide, pave = kerbSide;
   const vOf = (off) => (off * side) / 2;
   for (let i = 0; i < n - 1; i++) {
     if (!ok[i]) continue;
@@ -320,42 +319,6 @@ function addSidewalk(paving, curbMb, pts, from, to, side, y0, blocked, kerbStone
     addFace(curbMb, [P(B[i], bottom), P(B[j], bottom), P(B[j], top), P(B[i], top)], kerbSide, centre);
     if (i === 0 || !ok[i - 1]) addFace(curbMb, [P(A[i], bottom), P(B[i], bottom), P(B[i], top), P(A[i], top)], kerbSide, centre);
     if (j === n - 1 || !ok[j]) addFace(curbMb, [P(A[j], bottom), P(B[j], bottom), P(B[j], top), P(A[j], top)], kerbSide, centre);
-  }
-}
-
-// Bridge parapets, fascia and underside for a way; offsets[side] is the inner edge of the parapet.
-function addBridge(mb, pts, offsets, y0, deckLift) {
-  pts = densify(dedupe(pts), 3);
-  const n = pts.length;
-  if (n < 2) return;
-  const N = mitredNormals(pts);
-  const at = (i, off) => {
-    const [nx, nz, s] = N[i];
-    const x = pts[i][0] + nx * off * s, z = pts[i][1] + nz * off * s;
-    return [x, z, H(x, z)];
-  };
-  const P = (p, y) => [p[0], y + p[2], p[1]];
-  const concrete = new THREE.Color(0xa9a59c), cap = new THREE.Color(0xc4c0b6), under = new THREE.Color(0x77746d);
-  const bottom = y0 - 1.1;
-  for (const side of [1, -1]) {
-    const inner = offsets[side] * side, outer = (offsets[side] + 0.3) * side;
-    const deck = y0 + deckLift[side], top = deck + 1.05;
-    for (let i = 0; i < n - 1; i++) {
-      const j = i + 1;
-      const I0 = at(i, inner), I1 = at(j, inner), O0 = at(i, outer), O1 = at(j, outer);
-      const m = at(i, (inner + outer) / 2), m1 = at(j, (inner + outer) / 2);
-      const centre = P([(m[0] + m1[0]) / 2, (m[1] + m1[1]) / 2, (m[2] + m1[2]) / 2], (deck + top) / 2);
-      addFace(mb, [P(I0, deck - 0.02), P(I1, deck - 0.02), P(I1, top), P(I0, top)], concrete, centre);
-      addFace(mb, [P(I0, top), P(I1, top), P(O1, top), P(O0, top)], cap, [centre[0], centre[1] - 5, centre[2]]);
-      addFace(mb, [P(O0, bottom), P(O1, bottom), P(O1, top), P(O0, top)], concrete, [centre[0], top - 1, centre[2]]);
-      if (i === 0) addFace(mb, [P(I0, deck), P(O0, deck), P(O0, top), P(I0, top)], concrete, centre);
-      if (j === n - 1) addFace(mb, [P(I1, deck), P(O1, deck), P(O1, top), P(I1, top)], concrete, centre);
-    }
-  }
-  const r = offsets[1] + 0.3, l = -(offsets[-1] + 0.3);
-  for (let i = 0; i < n - 1; i++) {
-    const j = i + 1, R0 = at(i, r), R1 = at(j, r), L0 = at(i, l), L1 = at(j, l);
-    addFace(mb, [P(R0, bottom), P(R1, bottom), P(L1, bottom), P(L0, bottom)], under, [R0[0], bottom + R0[2] + 5, R0[1]]);
   }
 }
 
@@ -567,9 +530,8 @@ const materials = {
   get roofFar() { return (this._rf ||= new THREE.MeshLambertMaterial({ vertexColors: true })); },
   get flatFar() { return (this._ff ||= new THREE.MeshLambertMaterial({ vertexColors: true })); },
   get water() { return (this._w ||= new THREE.MeshStandardMaterial({ vertexColors: true, map: detailTexture('water'), roughness: 0.12, metalness: 0.35 })); },
-  get road() { return (this._r ||= new THREE.MeshStandardMaterial({ vertexColors: true, map: detailTexture('asphalt'), roughness: 0.92 })); },
-  get sett() { return (this._s ||= new THREE.MeshStandardMaterial({ vertexColors: true, map: detailTexture('sett'), roughness: 0.85 })); },
-  get paving() { return (this._p ||= new THREE.MeshStandardMaterial({ vertexColors: true, map: detailTexture('paving'), roughness: 0.9 })); },
+  get road() { return (this._r ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 })); },
+  get paving() { return (this._p ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })); },
   get trunk() { return (this._t ||= new THREE.MeshLambertMaterial({ vertexColors: true })); },
   get crownNear() { return (this._cn ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true })); },
   get crownFar() { return (this._cf ||= new THREE.MeshLambertMaterial({ vertexColors: true })); },
@@ -577,46 +539,16 @@ const materials = {
   get lampGlass() { return (this._lg ||= new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xfff0c8, emissiveIntensity: 0.5, roughness: 0.3 })); },
 };
 
-// Near-white detail textures that modulate the vertex colours (linear, tiling).
+// Near-white detail texture that modulates the vertex colours of the water (linear, tiling).
 const detailTextures = {};
 function detailTexture(name) {
   if (detailTextures[name]) return detailTextures[name];
-  const S = name === 'sett' || name === 'paving' ? 128 : 256;
+  const S = 256;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d');
   const grey = (v, a = 1) => `rgba(${v},${v},${v},${a})`;
-  if (name === 'asphalt') { // 8 m: speckled asphalt with repair patches and cracks
-    g.fillStyle = grey(236); g.fillRect(0, 0, S, S);
-    for (let i = 0; i < 9000; i++) { g.fillStyle = grey(200 + Math.random() * 55); g.fillRect(Math.random() * S, Math.random() * S, 1.5, 1.5); }
-    for (let i = 0; i < 4; i++) { g.fillStyle = grey(0, 0.05 + Math.random() * 0.05); g.fillRect(Math.random() * S, Math.random() * S, 20 + Math.random() * 50, 14 + Math.random() * 30); }
-    g.strokeStyle = grey(90, 0.35); g.lineWidth = 1;
-    for (let i = 0; i < 6; i++) {
-      let x = Math.random() * S, y = Math.random() * S;
-      g.beginPath(); g.moveTo(x, y);
-      for (let k = 0; k < 8; k++) { x += (Math.random() - 0.5) * 18; y += (Math.random() - 0.5) * 18; g.lineTo(x, y); }
-      g.stroke();
-    }
-  } else if (name === 'sett') { // 1.2 m: granite setts in offset rows
-    g.fillStyle = grey(120); g.fillRect(0, 0, S, S);
-    const rows = 10, h = S / rows;
-    for (let r = 0; r < rows; r++) {
-      let x = r % 2 ? -h * 0.6 : 0;
-      while (x < S) {
-        const w = h * (0.9 + Math.random() * 0.5);
-        const v = 175 + Math.random() * 75;
-        g.fillStyle = grey(v); g.fillRect(x + 1, r * h + 1, w - 2, h - 2);
-        g.fillStyle = grey(255, 0.12); g.fillRect(x + 1, r * h + 1, w - 2, 2);
-        x += w;
-      }
-    }
-  } else if (name === 'paving') { // 2 m: 50 cm concrete slabs
-    g.fillStyle = grey(165); g.fillRect(0, 0, S, S);
-    for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) {
-      g.fillStyle = grey(222 + Math.random() * 30); g.fillRect(k * 32 + 1, r * 32 + 1, 30, 30);
-    }
-    for (let i = 0; i < 1500; i++) { g.fillStyle = grey(0, Math.random() * 0.06); g.fillRect(Math.random() * S, Math.random() * S, 1, 1); }
-  } else if (name === 'water') { // 6 m: ripples
+  if (name === 'water') { // 6 m: ripples
     g.fillStyle = grey(225); g.fillRect(0, 0, S, S);
     for (let i = 0; i < 700; i++) {
       const light = Math.random() < 0.5;
@@ -1057,15 +989,15 @@ export class World {
     const landPolys = [];
     const water = new MeshBuilder();
     const waterInfo = { lines: [], polys: [] }; // carved into the terrain
-    const roadsMb = new MeshBuilder(), settMb = new MeshBuilder(); // used by near and far
-    const detail = new MeshBuilder(); // kerbs, markings, bridges (near only)
+    const roadsMb = new MeshBuilder(); // used by near and far
+    const detail = new MeshBuilder(); // kerbs and markings (near only)
     const paving = new MeshBuilder(); // sidewalk surfaces (near only)
     const wallsMb = {}, roofsMb = new MeshBuilder(); // walls per facade name
     const treePos = [], lampPos = [];
     const woods = [];
     const vehicleWays = [], walkingPaths = [];
     const labels = {}; // street name -> MeshBuilder
-    const roads = [], sidewalkWays = [], crossings = [], bridges = [];
+    const roads = [], sidewalkWays = [], crossings = [];
     const roadIndex = new SegmentIndex(20); // carriageways of all vehicle roads
     const white = new THREE.Color(0xe8e8e0);
 
@@ -1095,20 +1027,19 @@ export class World {
       } else if (tags.highway) {
         const def = ROADS[tags.highway];
         if (!def) continue;
-        const layout = roadLayout(tags, def[0]);
+        const layout = roadLayout(tags, def);
         const width = layout.width;
         const surface = tags.surface || '';
         const unpaved = /unpaved|dirt|ground|gravel|grass|compacted|pebble|sand|wood/.test(surface);
-        const cobbled = !unpaved && /sett|cobblestone|paving_stones/.test(surface);
         const foot = /^(footway|path|pedestrian|cycleway|bridleway|track)$/.test(tags.highway);
-        const color = new THREE.Color(unpaved ? 0x7a6a50 : cobbled && !foot ? 0x6b6760 : def[1]);
+        const color = new THREE.Color(unpaved ? UNPAVED_COLOR : foot ? SIDEWALK_COLOR : STREET_COLOR);
         const lift = tags.layer ? Math.max(0, Math.min(2, +tags.layer)) * 0.02 : 0;
         const crossing = tags.footway === 'crossing' || tags.cycleway === 'crossing';
         const bridge = !!tags.bridge && tags.bridge !== 'no';
         const raised = tags.footway === 'sidewalk' && !bridge; // separately mapped sidewalk: kerbed band
         if (crossing) crossings.push({ pts, tags, lift });
         // crossings lie just below the carriageway, so only their parts outside the road show
-        addRibbon(cobbled ? settMb : roadsMb, pts, width, (crossing ? 0.045 : 0.06) + lift, color, cobbled ? 1 / 1.2 : 1 / 8);
+        addRibbon(roadsMb, pts, width, (crossing ? 0.045 : 0.06) + lift, color);
         if (!foot) {
           const way = this.traffic.addWay(el, pts, tags, layout);
           if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); }
@@ -1116,8 +1047,6 @@ export class World {
           roads.push({ id: el.id, pts, tags, width, lift });
         } else if (raised) {
           sidewalkWays.push({ pts, width: Math.max(width, 1.8), lift });
-        } else if (bridge) {
-          bridges.push({ pts, offsets: { 1: width / 2, [-1]: width / 2 }, deck: { 1: 0, [-1]: 0 }, lift });
         }
         if (/^(footway|path|pedestrian)$/.test(tags.highway)) walkingPaths.push({ pts, lift: raised ? 0.06 + CURB + lift : 0 });
         const major = width >= 8;
@@ -1164,7 +1093,7 @@ export class World {
       }
     }
 
-    // sidewalks, street lamps and bridges, once all carriageways are known
+    // sidewalks and street lamps, once all carriageways are known
     for (const { id, pts, tags, width, lift } of roads) {
       const hw = width / 2, y0 = 0.06 + lift;
       const blocked = (x, z) => roadIndex.covers(x, z, 0.3, id);
@@ -1175,18 +1104,10 @@ export class World {
         walkingPaths.push({ pts: offsetPath(pts, side * (hw + SIDEWALK / 2)), lift: y0 + CURB });
       }
       if ((sides[1] || sides[-1]) && width >= 6) placeLamps(lampPos, pts, hw, sides, id, y0 + CURB, roadIndex, own);
-      if (tags.bridge && tags.bridge !== 'no') {
-        bridges.push({
-          pts, lift,
-          offsets: { 1: hw + (sides[1] ? SIDEWALK : 0), [-1]: hw + (sides[-1] ? SIDEWALK : 0) },
-          deck: { 1: sides[1] ? CURB : 0, [-1]: sides[-1] ? CURB : 0 },
-        });
-      }
     }
     for (const s of sidewalkWays) {
       addSidewalk(paving, detail, s.pts, -s.width / 2, s.width / 2, 1, 0.06 + s.lift, (x, z) => roadIndex.covers(x, z, 0.2), false);
     }
-    for (const b of bridges) addBridge(detail, b.pts, b.offsets, 0.06 + b.lift, b.deck);
     const onRoad = (x, z) => roadIndex.covers(x, z, -0.4);
     for (const c of crossings) {
       const markings = c.tags['crossing:markings'], kind = c.tags.crossing;
@@ -1233,11 +1154,10 @@ export class World {
       const g = disp(water.build());
       for (const grp of [tile.near, tile.far]) grp.add(new THREE.Mesh(g, grp === tile.near ? materials.water : materials.flatFar));
     }
-    for (const [mb, mat] of [[roadsMb, materials.road], [settMb, materials.sett]]) {
-      if (mb.empty) continue;
-      const g = disp(mb.build());
+    if (!roadsMb.empty) {
+      const g = disp(roadsMb.build());
       for (const grp of [tile.near, tile.far]) {
-        const m = new THREE.Mesh(g, grp === tile.near ? mat : materials.flatFar);
+        const m = new THREE.Mesh(g, grp === tile.near ? materials.road : materials.flatFar);
         m.receiveShadow = grp === tile.near;
         grp.add(m);
       }

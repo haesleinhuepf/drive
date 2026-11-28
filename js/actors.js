@@ -108,8 +108,6 @@ function buildCar(b, taxi) {
   b.group.add(cabin);
   b.box(m.body, [0, top + 0.53, 0.25], [w * 0.84, 0.06, 1.24]); // roof
   b.box(m.body, [0, top + 0.25, 0.25], [w * 0.88, 0.5, 0.12]); // B-pillar
-  b.box(m.body, [0, top + 0.03, 0.2], [w * 0.9, 0.06, 2.2]); // belt line
-  b.pair(m.body, [w / 2 + 0.06, top + 0.12, -0.8], [0.14, 0.1, 0.08]); // mirrors
   b.pair(m.trim, [w / 2 + 0.005, 0.5, 0], [0.02, 0.07, l * 0.8]); // side rub strips
   b.pair(m.trim, [w / 2 + 0.005, 0.72, 0.15], [0.02, 0.35, 0.02]); // door seams
   for (const [z, s] of [[f, -1], [r, 1]]) {
@@ -119,7 +117,6 @@ function buildCar(b, taxi) {
   b.box(m.dark, [0, 0.7, f - 0.02], [0.66, 0.14, 0.04]); // grille
   b.pair(m.head, [0.6, 0.72, f - 0.02], [0.4, 0.15, 0.06]);
   b.pair(m.tail, [0.6, 0.72, r + 0.02], [0.4, 0.15, 0.06]);
-  b.blinkers([0.85, 0.72, f - 0.02], [0.1, 0.13, 0.06]);
   b.blinkers([0.85, 0.72, r + 0.02], [0.1, 0.13, 0.06]);
   b.blinkers([w / 2 + 0.01, 0.78, -1.4], [0.04, 0.08, 0.2]); // side repeaters
   b.axle(-1.3, 0.9, 0.34, 0.25);
@@ -136,12 +133,10 @@ function buildTruck(b) {
   b.box(m.body, [0, 2.62, f + 1.35], [w * 0.9, 0.35, 1.3]); // roof deflector
   b.box(m.glass, [0, 2.0, f - 0.01], [w * 0.86, 0.75, 0.04]); // windscreen
   b.pair(m.glass, [w / 2 + 0.01, 2.05, f + 0.6], [0.04, 0.6, 0.9]); // side windows
-  b.pair(m.dark, [w / 2 + 0.12, 2.0, f + 0.15], [0.06, 0.4, 0.06]); // mirrors
   b.box(m.dark, [0, 1.25, f - 0.01], [w * 0.6, 0.45, 0.04]); // grille
   b.box(m.dark, [0, 0.72, f], [w + 0.04, 0.3, 0.2]); // bumper
   b.box(m.plate, [0, 0.72, f - 0.11], [0.52, 0.11, 0.02]);
   b.pair(m.head, [0.85, 1.0, f - 0.03], [0.35, 0.18, 0.06]);
-  b.blinkers([1.11, 1.0, f - 0.03], [0.12, 0.18, 0.06]);
   b.pair(m.trim, [w / 2 + 0.005, 1.65, f + 1.7], [0.02, 1.3, 0.03]); // door seams
   // cargo box with a coloured stripe and rear door seam
   b.box(cargo, [0, 2.2, f + 2.3 + (l - 2.3) / 2], [w, 2.5, l - 2.3]);
@@ -186,13 +181,11 @@ function buildCoach(b, double) {
     b.box(actorMaterial(0xd8d8d6, 0.5), [0, top + 0.12, 0.5], [w * 0.6, 0.25, 2.2]); // roof AC unit
   }
   b.box(actorMaterial(0x1a1a14, 0.4, 0xff9a1a, 0.9), [0, top - 0.2, f - 0.03], [w * 0.7, 0.22, 0.03]);
-  b.pair(m.dark, [w / 2 + 0.12, top - 0.9, f + 0.15], [0.06, 0.45, 0.06]); // mirrors
   for (const [z, s] of [[f, -1], [r, 1]]) {
     b.box(m.dark, [0, yb + 0.15, z + s * 0.03], [w + 0.04, 0.3, 0.15]);
     b.box(m.plate, [0, yb + 0.45, z + s * 0.02], [0.52, 0.11, 0.02]);
   }
   b.pair(m.head, [w / 2 - 0.35, yb + 0.45, f - 0.02], [0.4, 0.18, 0.06]);
-  b.blinkers([w / 2 - 0.08, yb + 0.45, f - 0.02], [0.14, 0.18, 0.06]);
   b.pair(m.tail, [w / 2 - 0.2, yb + 0.6, r + 0.02], [0.22, 0.4, 0.06]);
   b.blinkers([w / 2 - 0.2, yb + 0.98, r + 0.02], [0.22, 0.18, 0.06]);
   // doors on the right (+x) side, each two glass leaves
