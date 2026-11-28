@@ -16,7 +16,7 @@ export async function fetchOsm(south, west, north, east, signal) {
     const cached = await fetch(tileFilename(south, west, north, east), { signal });
     if (cached.ok) {
       const json = await cached.json();
-      if (Array.isArray(json.elements)) return json.elements;
+      if (Array.isArray(json.elements)) return { elements: json.elements, source: 'cache' };
     }
   } catch (e) {
     if (e.name === 'AbortError') throw e;
@@ -44,7 +44,7 @@ export async function fetchOsm(south, west, north, east, signal) {
       });
       if (!res.ok) throw new Error('Overpass error ' + res.status);
       const json = await res.json();
-      return json.elements || [];
+      return { elements: json.elements || [], source: 'osm' };
     } catch (e) {
       if (e.name === 'AbortError') throw e;
       lastError = e;

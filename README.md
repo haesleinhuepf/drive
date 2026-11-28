@@ -49,6 +49,8 @@ On startup and after changing places, the camera descends from an overhead map v
 
 Use **Download map tile** to save the OpenStreetMap data for the tile the car is currently in. Put the downloaded JSON file in a `mapdata/` folder beside `index.html`; tiles in this folder are loaded before requesting data from Overpass.
 
+The circular minimap is north-up and follows the car. Its indicator shows the current tile's source: green for `mapdata/`, red for OpenStreetMap via Overpass, and orange after downloading that tile during the current session. Gray means the tile is not yet loaded. The location label shows the nearest street and the current latitude and longitude.
+
 ## Credits
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, geocoding by Nominatim,
