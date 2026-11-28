@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { loadCachedOsm, downloadOsm, tileFilename } from './osm.js';
 import { Terrain } from './terrain.js';
 import { hash, buildPedestrian, animatePedestrian } from './actors.js';
-import { Traffic, roadLayout, PLAYER_SIZE } from './traffic.js';
+import { Traffic, roadLayout, laneBorders, PLAYER_SIZE } from './traffic.js';
 import { FACADES, FACADE_NAMES, getFacadeTexture, chooseFacade } from './facades.js';
 import { TREES, getTreeModel, chooseTree, leafColor, piece, mergePieces } from './trees.js';
 
@@ -1121,7 +1121,13 @@ export class World {
         }
         if (/^(footway|path|pedestrian)$/.test(tags.highway)) walkingPaths.push({ pts, lift: raised ? 0.06 + CURB + lift : 0 });
         const major = width >= 8;
-        if (major && !/motorway/.test(tags.highway)) addDashes(detail, pts, 0.18, 0.08 + lift, white, 3, 5);
+        if (major && !foot) { // dashed lines on the borders between the lanes the traffic drives in
+          for (const { offset, divider } of laneBorders(layout)) {
+            const line = Math.abs(offset) < 1e-3 ? pts : offsetPath(pts, offset);
+            if (divider) addRibbon(detail, line, 0.18, 0.08 + lift, white); // solid line between the directions
+            else addDashes(detail, line, 0.18, 0.08 + lift, white, 3, 5);
+          }
+        }
         if (/motorway|trunk/.test(tags.highway)) {
           addRibbon(detail, pts, width + 0.6, 0.065, new THREE.Color(0xdedede));
           addRibbon(detail, pts, width - 0.6, 0.07, color);

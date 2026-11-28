@@ -34,6 +34,18 @@ export function roadLayout(tags, baseWidth) {
   return { width, oneway, fwd, bwd };
 }
 
+export function laneWidth(layout) {
+  return Math.min(MAX_LANE_WIDTH, layout.width / (layout.fwd + layout.bwd));
+}
+
+// Borders between adjacent lanes: sideways offset (positive = right of the way's drawing direction)
+// and whether the border separates the two driving directions.
+export function laneBorders(layout) {
+  const { fwd, bwd } = layout, total = fwd + bwd, w = laneWidth(layout), out = [];
+  for (let i = 1; i < total; i++) out.push({ offset: -(total * w) / 2 + i * w, divider: i === bwd });
+  return out;
+}
+
 // Polyline shifted sideways (positive = right of the travel direction), keeping one vertex per input vertex.
 function makePath(pts, offset) {
   const n = pts.length, out = [];
@@ -95,7 +107,7 @@ class Way {
     Object.assign(this, { id, pts, nodes, layout, refs: 1, paths: new Map() });
     this.service = /^(service|track|living_street)$/.test(tags.highway);
     this.length = withLengths(pts).length;
-    this.laneWidth = Math.min(MAX_LANE_WIDTH, layout.width / (layout.fwd + layout.bwd));
+    this.laneWidth = laneWidth(layout);
   }
   lanes(dir) { return dir > 0 ? this.layout.fwd : this.layout.bwd; }
   // lane k of direction dir; k = 0 is the innermost (leftmost) lane
