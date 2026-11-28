@@ -59,7 +59,6 @@ let proj = new Projection(DEFAULT.lat, DEFAULT.lon);
 const world = new World(scene, proj, (s) => { $('status').textContent = s; });
 const car = { x: 0, y: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0, vx: 0, vz: 0, spin: 0, braking: false };
 const turn = { left: 0, right: 0, idle: 0 }; // accumulated heading change of the current turn
-const downloadedTiles = new Set();
 let pendingSnap = true;
 let arrival = { wait: 0, elapsed: 0 };
 const stuck = { x: 0, z: 0, time: 0 };
@@ -106,17 +105,6 @@ window.addEventListener('blur', () => { keys.clear(); clearTouch(); });
 function openDialog() { keys.clear(); clearTouch(); dialog.classList.remove('hidden'); input.value = ''; $('results').innerHTML = ''; $('dialogMsg').textContent = ''; input.focus(); }
 function closeDialog() { dialog.classList.add('hidden'); }
 $('changePlace').addEventListener('click', openDialog);
-$('downloadTile').addEventListener('click', () => {
-  const tile = world.tileAt(car.x, car.z);
-  if (!tile?.ready) return;
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ elements: tile.elements })], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = tile.filename.split('/').pop();
-  link.click();
-  downloadedTiles.add(tile.filename);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
 async function updateExportButton() {
   try {
     const n = await countCachedTiles();
@@ -491,7 +479,7 @@ function drawMap() {
   const source = !tile?.ready ? ['#888', 'Map tile loading'] :
     tile.source === 'cache' ? ['#28a745', 'Loaded from mapdata cache'] :
     tile.source === 'browser' ? ['#2d7ff9', 'Loaded from browser cache'] :
-    downloadedTiles.has(tile.filename) ? ['#f39c12', 'Map tile downloaded'] : ['#d32f2f', 'Loaded from OpenStreetMap'];
+    ['#d32f2f', 'Loaded from OpenStreetMap'];
   $('mapSource').style.background = source[0];
   $('mapSource').setAttribute('aria-label', source[1]);
   $('mapSource').title = source[1];
@@ -538,7 +526,6 @@ function frame(now) {
     }
   }
   world.update(car, car.x, car.z, dt);
-  $('downloadTile').disabled = !world.isTileReady(car.x, car.z);
   if (now - lastMap >= 250) { drawMap(); lastMap = now; }
 
   carMesh.position.set(car.x, car.y, car.z);
