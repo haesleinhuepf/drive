@@ -41,6 +41,8 @@ On startup and after changing places, the camera descends from an overhead map v
 * The world is streamed in tiles of 600 m around (and ahead of) the car; the map is unlimited.
 * Level of detail: tiles close to the car are drawn in detail (window facades, sidewalks, lane markings, shadows,
   detailed trees); distant tiles use simple, cheap geometry and fade into the fog and sky.
+* Other vehicles follow streets and pedestrians walk along footways and sidewalks; both are denser in built-up areas.
+  Traffic includes trucks, yellow single-deck coaches, blue or red double-deck coaches, and rare yellow taxis.
 * Elevation: terrain height comes from the public Terrarium elevation tiles (loaded client-side). Streets, buildings and trees follow the terrain, the car pitches with the slope and slows down uphill.
 * Building heights come from OSM tags (`height`, `building:levels`), colours from `building:colour` where available.
 * Buildings are solid – the car collides with them.
