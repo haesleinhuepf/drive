@@ -314,6 +314,7 @@ export class World {
     this.proj = projection;
     this.onStatus = onStatus || (() => {});
     this.tiles = new Map();
+    this.mapTiles = new Map();
     this.queue = [];
     this.active = 0;
     this.errors = 0;
@@ -335,6 +336,7 @@ export class World {
   reset(projection) {
     for (const t of this.tiles.values()) t.dispose();
     this.tiles.clear();
+    this.mapTiles.clear();
     this.traffic.clear();
     this.queue = [];
     this.proj = projection;
@@ -483,6 +485,7 @@ export class World {
       tile.elements = data.elements;
       tile.source = data.source;
       tile.ready = true;
+      this.mapTiles.set(`${tile.i},${tile.j}`, tile.mapFeatures);
       this.errors = 0;
     } catch (e) {
       if (e.name !== 'AbortError') {
