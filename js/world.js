@@ -808,6 +808,8 @@ export class World {
     this.onStatus = onStatus || (() => {});
     this.tiles = new Map();
     this.mapTiles = new Map();
+    this.mapTileNames = new Map(); // "i,j" -> tile filename, for the full map
+    this.loading = new Set(); // tiles currently being fetched
     this.queue = [];
     this.active = 0;
     this.errors = 0;
@@ -830,6 +832,8 @@ export class World {
     for (const t of this.tiles.values()) t.dispose();
     this.tiles.clear();
     this.mapTiles.clear();
+    this.mapTileNames.clear();
+    this.loading.clear();
     this.traffic.clear();
     this.queue = [];
     this.proj = projection;
@@ -883,8 +887,22 @@ export class World {
     this.updateActors(dt);
     if (detailTextures.water) detailTextures.water.offset.x = (detailTextures.water.offset.x + dt * 0.012) % 1;
     this.traffic.update(dt, car, (x, z) => this.heightAt(x, z));
-    const loading = this.active + this.queue.length;
-    this.onStatus(loading ? `Loading map data… (${loading})` : this.errors ? 'Some map data failed to load (retrying while you drive)' : '');
+    this.onStatus(this.statusText());
+  }
+
+  statusText() {
+    if (!this.loading.size && !this.queue.length) {
+      return this.errors ? 'Some map data failed to load (retrying while you drive)' : '';
+    }
+    const now = performance.now();
+    const lines = [...this.loading].map((t) => {
+      const name = (t.filename || '').replace(/^mapdata\//, '').replace(/\.json$/, '');
+      const secs = Math.round((now - t.loadStart) / 1000);
+      const elev = t.osmPhase === 'done' ? 'waiting for elevation' : t.osmPhase;
+      return `${name}: ${elev}${secs >= 2 ? ` (${secs} s)` : ''}`;
+    });
+    if (this.queue.length) lines.push(`${this.queue.length} more tile${this.queue.length > 1 ? 's' : ''} queued`);
+    return lines.join('\n');
   }
 
   updateActors(dt) {
@@ -968,20 +986,26 @@ export class World {
 
   async load(tile) {
     this.active++;
+    this.loading.add(tile);
+    tile.loadStart = performance.now();
+    tile.osmPhase = 'starting';
     try {
       const a = this.proj.toGeo(tile.i * TILE, (tile.j + 1) * TILE);
       const b = this.proj.toGeo((tile.i + 1) * TILE, tile.j * TILE);
       tile.filename = tileFilename(a.lat, a.lon, b.lat, b.lon);
       const [, data] = await Promise.all([
         this.terrain.ensure(a.lat, a.lon, b.lat, b.lon).catch(() => {}),
-        fetchOsm(a.lat, a.lon, b.lat, b.lon, tile.abort.signal),
+        fetchOsm(a.lat, a.lon, b.lat, b.lon, tile.abort.signal, (p) => { tile.osmPhase = p; })
+          .then((d) => { tile.osmPhase = 'done'; return d; }),
       ]);
       if (tile.abort.signal.aborted) return;
+      tile.osmPhase = 'building 3D scene';
       this.build(tile, data.elements);
       tile.elements = data.elements;
       tile.source = data.source;
       tile.ready = true;
       this.mapTiles.set(`${tile.i},${tile.j}`, tile.mapFeatures);
+      this.mapTileNames.set(`${tile.i},${tile.j}`, tile.filename);
       this.errors = 0;
     } catch (e) {
       if (e.name !== 'AbortError') {
@@ -992,6 +1016,7 @@ export class World {
       }
     } finally {
       this.active--;
+      this.loading.delete(tile);
     }
   }
 

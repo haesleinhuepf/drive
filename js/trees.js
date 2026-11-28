@@ -95,10 +95,10 @@ class Sketch {
   }
 }
 
-// leaf: HSL of the foliage; bark: trunk colour; size: random scale range
+// leaf: HSL of the foliage; bark: trunk colour; slim: optional horizontal (x/z) scale of the whole model
 export const TREES = {
   oak: { // broad, lumpy crown on a short stout trunk with spreading limbs
-    leaf: [0.27, 0.42, 0.22], bark: 0x4e3d30,
+    leaf: [0.27, 0.42, 0.22], bark: 0x4e3d30, slim: 0.8,
     draw(s) {
       s.stem(0.5, 0.34, 4.2);
       for (let k = 0; k < 4; k++) s.branch([0, 3.6, 0], k * 1.57 + s.R(), 0.85, 3.4, 0.2);
@@ -121,7 +121,7 @@ export const TREES = {
     },
   },
   plane: { // pale mottled trunk that forks, wide flat crown
-    leaf: [0.22, 0.42, 0.29], bark: 0xa09a7c,
+    leaf: [0.22, 0.42, 0.29], bark: 0xa09a7c, slim: 0.8,
     draw(s) {
       s.stem(0.42, 0.3, 4.5);
       const ends = [0, 1, 2].map((k) => s.branch([0, 4.2, 0], k * 2.1 + s.R(), 0.55, 4, 0.24));
@@ -176,7 +176,7 @@ export const TREES = {
     },
   },
   willow: { // short thick trunk, dome with a drooping skirt of twigs
-    leaf: [0.19, 0.42, 0.38], bark: 0x5e5244,
+    leaf: [0.19, 0.42, 0.38], bark: 0x5e5244, slim: 0.8,
     draw(s) {
       s.stem(0.6, 0.38, 3, [0, 0, 0], [0.12, 1, 0]);
       for (let k = 0; k < 4; k++) s.branch([0.3, 2.7, 0], k * 1.57 + s.R(), 0.7, 3, 0.2);
@@ -221,6 +221,8 @@ export function getTreeModel(name) {
   if (m) return m;
   const s = new Sketch(TREE_NAMES.indexOf(name) * 7919 + 17);
   TREES[name].draw(s);
+  const slim = TREES[name].slim;
+  if (slim) for (const g of [...s.trunk, ...s.crown]) { g.scale(slim, 1, slim); g.computeVertexNormals(); }
   const crown = mergePieces(s.crown);
   crown.computeBoundingBox();
   const bb = crown.boundingBox;

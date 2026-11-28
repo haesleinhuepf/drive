@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { Projection, geocode } from './geo.js';
-import { World, getGroundTexture } from './world.js';
+import { World, getGroundTexture, TILE } from './world.js';
 import { buildVehicle } from './actors.js';
 
 const $ = (id) => document.getElementById(id);
 const COARSE = window.matchMedia('(pointer: coarse)').matches;
-const DEFAULT = { lat: 51.3407, lon: 12.3747, name: 'Marktplatz, Leipzig, Germany' }; // inner city of Leipzig
+const DEFAULT = { lat: 51.34366, lon: 12.38193, name: 'Willy-Brandt-Platz, Leipzig, Germany' }; // near Leipzig Hauptbahnhof
 
 // ---------- renderer / scene ----------
 const canvas = $('view');
@@ -87,7 +87,6 @@ function goTo(place) {
   viewTouch.yaw = 0; viewTouch.pitch = 0;
   pendingSnap = true;
   arrival = { wait: 0, elapsed: 0 };
-  $('place').textContent = place.name;
   history.replaceState(null, '', `?lat=${place.lat.toFixed(5)}&lon=${place.lon.toFixed(5)}`);
 }
 
@@ -308,6 +307,7 @@ let mapCenter = { x: 0, z: 0 };
 let mapScale = 220 / 400;
 let mapDrag = null;
 let fullMapTiles = null;
+let fullMapNames = null;
 
 function resizeMap() {
   map.width = mapOpen ? window.innerWidth : 220;
@@ -322,7 +322,8 @@ function toggleMap() {
     mapCenter = { x: car.x, z: car.z };
     mapScale = 220 / 400;
     fullMapTiles = new Map(world.mapTiles);
-  } else fullMapTiles = null;
+    fullMapNames = new Map(world.mapTileNames);
+  } else fullMapTiles = fullMapNames = null;
   $('minimap').classList.toggle('fullscreen', mapOpen);
   document.body.classList.toggle('map-open', mapOpen);
   resizeMap();
@@ -355,6 +356,33 @@ map.addEventListener('pointermove', (e) => {
 });
 for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   map.addEventListener(event, () => { mapDrag = null; });
+}
+
+// full map only: outline each loaded tile and label it with its mapdata filename
+function drawTileFrames(ctx, screen, scale) {
+  const size = TILE * scale;
+  ctx.save();
+  ctx.setLineDash([6, 4]);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(60, 60, 60, .6)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `${Math.max(9, Math.min(16, size / 14))}px ui-monospace, Consolas, monospace`;
+  for (const [key, filename] of fullMapNames) {
+    const [i, j] = key.split(',').map(Number);
+    const [x, y] = screen([i * TILE, j * TILE]);
+    ctx.strokeRect(x, y, size, size);
+    if (size < 80) continue;
+    const name = filename.replace(/^mapdata\//, '').replace(/\.json$/, '');
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(255, 255, 255, .85)';
+    ctx.strokeText(name, x + size / 2, y + size / 2);
+    ctx.fillStyle = '#333';
+    ctx.fillText(name, x + size / 2, y + size / 2);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(60, 60, 60, .6)';
+  }
+  ctx.restore();
 }
 
 function drawMap() {
@@ -400,6 +428,7 @@ function drawMap() {
       }
     }
   }
+  if (mapOpen) drawTileFrames(ctx, screen, scale);
   ctx.font = '10px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.lineWidth = 3;
@@ -527,7 +556,5 @@ const params = new URLSearchParams(location.search);
 const qLat = parseFloat(params.get('lat')), qLon = parseFloat(params.get('lon'));
 if (Number.isFinite(qLat) && Number.isFinite(qLon) && Math.abs(qLat) <= 90 && Math.abs(qLon) <= 180) {
   goTo({ lat: qLat, lon: qLon, name: `${qLat.toFixed(5)}, ${qLon.toFixed(5)}` });
-} else {
-  $('place').textContent = DEFAULT.name;
 }
 requestAnimationFrame(frame);

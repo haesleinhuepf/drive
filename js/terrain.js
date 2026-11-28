@@ -1,4 +1,6 @@
 // Client-side elevation from public Terrarium PNG tiles (AWS Open Data, CORS enabled).
+import { logEvent } from './log.js';
+
 const Z = 12;
 const SIZE = 256;
 const tileUrl = (x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${x}/${y}.png`;
@@ -38,9 +40,10 @@ export class Terrain {
         for (let i = 0; i < h.length; i++) h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
         this.tiles.set(key, h);
         this.pending.delete(key);
+        logEvent(`✓ elevation tile ${Z}/${tx}/${ty}`, 'ok');
         resolve();
       };
-      img.onerror = () => { this.pending.delete(key); resolve(); };
+      img.onerror = () => { this.pending.delete(key); logEvent(`✗ elevation tile ${Z}/${tx}/${ty} failed`, 'err'); resolve(); };
       img.src = tileUrl(tx, ty);
     });
     this.pending.set(key, p);
