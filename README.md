@@ -53,6 +53,12 @@ On startup and after changing places, the camera descends from an overhead map v
 * Hitting another vehicle pushes both vehicles apart depending on their mass (a bus barely moves); both then slide to a stop.
   The other vehicle steers back onto its lane after a few seconds.
 * Your car's brake lights light up when braking, and the turn signal blinks once you have turned more than 30° to one side.
+* Complex buildings mapped as multipolygon relations (e.g. blocks with inner courtyards) are rendered with their courtyards.
+* Walls use one of 27 procedural facades (e.g. old town, art nouveau, baroque, gothic, sandstone, several brick types,
+  glass curtain walls, concrete panel and brutalist, balconies and loggias, timber, tiles, industrial, parking decks),
+  chosen from the building type (`building=*`) and material tags (`building:material`, `building:facade:material`). The choice is derived from the building's geographic coordinates,
+  so a building always looks the same.
+* Buildings are solid – the car collides with them.
 
 ## Map tile cache
 

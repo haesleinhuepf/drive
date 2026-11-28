@@ -3,6 +3,7 @@ import { fetchOsm, tileFilename } from './osm.js';
 import { Terrain } from './terrain.js';
 import { hash, buildPedestrian } from './actors.js';
 import { Traffic, roadLayout, PLAYER_SIZE } from './traffic.js';
+import { FACADES, FACADE_NAMES, getFacadeTexture, chooseFacade } from './facades.js';
 
 export const TILE = 600;
 const NEAR_DIST = 380; // tiles closer than this get the detailed (near) representation
@@ -32,6 +33,42 @@ const LANDUSE = {
 };
 
 let H = () => 0; // terrain height lookup used while building a tile
+
+function hash(n) {
+  let h = Math.imul(n | 0, 0x9e3779b1) ^ 0x85ebca6b;
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h ^= h >>> 12;
+  return (h >>> 0) / 4294967296;
+}
+
+// Seed derived from geographic coordinates (rounded to ~1 m), so a building keeps its look
+// independent of the projection origin, the tile it is loaded from and the OSM element id.
+function geoSeed(geometry) {
+  let lat = 0, lon = 0;
+  for (const g of geometry) { lat += g.lat; lon += g.lon; }
+  lat /= geometry.length; lon /= geometry.length;
+  return Math.imul(Math.round(lat * 1e5), 73856093) ^ Math.imul(Math.round(lon * 1e5), 19349663);
+}
+
+// Joins the member ways of a multipolygon into closed rings (arrays of {lat, lon}).
+function assembleRings(ways) {
+  const same = (a, b) => Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lon - b.lon) < 1e-7;
+  const open = ways.filter((w) => w && w.length >= 2).map((w) => w.slice());
+  const rings = [];
+  while (open.length) {
+    let ring = open.pop();
+    while (!same(ring[0], ring[ring.length - 1])) {
+      const end = ring[ring.length - 1];
+      const k = open.findIndex((w) => same(w[0], end) || same(w[w.length - 1], end));
+      if (k < 0) break;
+      let w = open.splice(k, 1)[0];
+      if (!same(w[0], end)) w = w.reverse();
+      ring = ring.concat(w.slice(1));
+    }
+    if (ring.length >= 4 && same(ring[0], ring[ring.length - 1])) rings.push(ring);
+  }
+  return rings;
+}
 
 function parseHeight(v) {
   if (!v) return NaN;
@@ -180,53 +217,29 @@ function addDashes(mb, pts, width, y, color, dash, gap) {
   }
 }
 
-function addPolygonFlat(mb, poly, y, color) {
+function cleanRing(poly) {
   let pts = poly.slice();
   if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
   pts = dedupe(pts);
+  if (pts.length > 1 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) <= 0.05) pts.pop();
+  return pts;
+}
+
+function addPolygonFlat(mb, poly, y, color, holes = []) {
+  const pts = cleanRing(poly);
   if (pts.length < 3) return;
+  const holeRings = holes.map(cleanRing).filter((h) => h.length >= 3);
   const v2 = pts.map((p) => new THREE.Vector2(p[0], p[1]));
+  const h2 = holeRings.map((h) => h.map((p) => new THREE.Vector2(p[0], p[1])));
+  const all = pts.concat(...holeRings);
   let tris;
-  try { tris = THREE.ShapeUtils.triangulateShape(v2, []); } catch (e) { return; }
+  try { tris = THREE.ShapeUtils.triangulateShape(v2, h2); } catch (e) { return; }
   for (const t of tris) {
-    const a = pts[t[0]], b = pts[t[1]], c = pts[t[2]];
+    const a = all[t[0]], b = all[t[1]], c = all[t[2]];
     const cross = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
     const A = [a[0], y, a[1]], B = [b[0], y, b[1]], C = [c[0], y, c[1]];
     if (cross >= 0) mb.tri(A, B, C, color); else mb.tri(A, C, B, color);
   }
-}
-
-let facadeTexture = null;
-function getFacadeTexture() {
-  if (facadeTexture) return facadeTexture;
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  g.fillStyle = '#f2efe9';
-  g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 600; i++) {
-    g.fillStyle = `rgba(0,0,0,${Math.random() * 0.04})`;
-    g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
-  }
-  g.fillStyle = '#ddd8cf';
-  g.fillRect(0, 118, 128, 10); // floor slab
-  g.fillStyle = '#e9e6df';
-  g.fillRect(26, 22, 76, 84); // frame
-  const grad = g.createLinearGradient(0, 28, 0, 100);
-  grad.addColorStop(0, '#9fb7cc');
-  grad.addColorStop(1, '#3d5163');
-  g.fillStyle = grad;
-  g.fillRect(32, 28, 64, 72);
-  g.fillStyle = '#e9e6df';
-  g.fillRect(62, 28, 4, 72);
-  g.fillRect(32, 62, 64, 4);
-  g.fillStyle = '#c9c4ba';
-  g.fillRect(24, 106, 80, 5); // sill
-  facadeTexture = new THREE.CanvasTexture(c);
-  facadeTexture.wrapS = facadeTexture.wrapT = THREE.RepeatWrapping;
-  facadeTexture.colorSpace = THREE.SRGBColorSpace;
-  facadeTexture.anisotropy = 8;
-  return facadeTexture;
 }
 
 let groundTexture = null;
@@ -249,10 +262,17 @@ export function getGroundTexture() {
 }
 
 const materials = {
-  get wallNear() {
-    return (this._wn ||= new THREE.MeshStandardMaterial({ vertexColors: true, map: getFacadeTexture(), roughness: 0.85 }));
+  wallNear(name) {
+    this._wn ||= {};
+    return (this._wn[name] ||= new THREE.MeshStandardMaterial({
+      vertexColors: true, map: getFacadeTexture(name),
+      roughness: FACADES[name].glossy ? 0.3 : 0.85, metalness: FACADES[name].glossy ? 0.25 : 0,
+    }));
   },
-  get wallFar() { return (this._wf ||= new THREE.MeshLambertMaterial({ vertexColors: true })); },
+  wallFar(name) {
+    this._wf ||= {};
+    return (this._wf[name] ||= new THREE.MeshLambertMaterial({ vertexColors: true, color: FACADES[name].far }));
+  },
   get roofNear() { return (this._rn ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })); },
   get roofFar() { return (this._rf ||= new THREE.MeshLambertMaterial({ vertexColors: true })); },
   get flatNear() { return (this._fn ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })); },
@@ -493,7 +513,7 @@ export class World {
     const water = new MeshBuilder();
     const roadsMb = new MeshBuilder(); // used by near and far
     const detail = new MeshBuilder(); // sidewalks & markings (near only)
-    const wallsMb = new MeshBuilder(), roofsMb = new MeshBuilder();
+    const wallsMb = {}, roofsMb = new MeshBuilder(); // walls per facade name
     const treePos = [];
     const woods = [];
     const vehicleWays = [], walkingPaths = [];
@@ -507,6 +527,11 @@ export class World {
         }
         continue;
       }
+      if (el.type === 'relation') {
+        if (!tags.building || !el.members) continue;
+        this.addBuildingRelation(tile, el, tags, wallsMb, roofsMb, own);
+        continue;
+      }
       if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) continue;
       const pts = el.geometry.map((g) => P.toLocal(g.lat, g.lon));
       if (tags.highway || tags.building || tags.waterway || tags.natural === 'water' || LANDUSE[tags.landuse || tags.leisure || tags.natural] !== undefined) {
@@ -515,7 +540,7 @@ export class World {
 
       if (tags.building) {
         if (!own(pts[0][0], pts[0][1]) || pts.length < 4) continue;
-        this.addBuilding(tile, el, tags, pts, wallsMb, roofsMb);
+        this.addBuilding(tile, tags, pts, [], geoSeed(el.geometry), wallsMb, roofsMb);
       } else if (tags.highway) {
         const def = ROADS[tags.highway];
         if (!def) continue;
@@ -594,12 +619,14 @@ export class World {
     }
     if (!detail.empty) addMesh(tile.near, detail.build(), materials.roofNear);
 
-    if (!wallsMb.empty) {
-      const g = disp(wallsMb.build());
-      const nm = new THREE.Mesh(g, materials.wallNear);
+    for (const name of FACADE_NAMES) {
+      const mb = wallsMb[name];
+      if (!mb || mb.empty) continue;
+      const g = disp(mb.build());
+      const nm = new THREE.Mesh(g, materials.wallNear(name));
       nm.castShadow = nm.receiveShadow = true;
       tile.near.add(nm);
-      tile.far.add(new THREE.Mesh(g, materials.wallFar));
+      tile.far.add(new THREE.Mesh(g, materials.wallFar(name)));
     }
     if (!roofsMb.empty) {
       const g = disp(roofsMb.build());
@@ -664,15 +691,38 @@ export class World {
     tile.far.add(new THREE.Mesh(geo, farM));
   }
 
-  addBuilding(tile, el, tags, pts, walls, roofs) {
-    pts = dedupe(pts);
-    if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
+  // Multipolygon building (e.g. a block with courtyards): outer rings with inner holes.
+  addBuildingRelation(tile, el, tags, walls, roofs, own) {
+    const role = (r) => el.members.filter((m) => m.type === 'way' && m.role === r && m.geometry).map((m) => m.geometry);
+    const outers = assembleRings(role('outer'));
+    const inners = assembleRings(role('inner'));
+    const P = this.proj;
+    const local = (ring) => ring.map((g) => P.toLocal(g.lat, g.lon));
+    const innerPts = inners.map(local);
+    const used = new Set();
+    outers.forEach((ring, k) => {
+      const pts = local(ring);
+      tile.mapFeatures.push({ id: `r${el.id}/${k}`, pts, tags });
+      if (!own(pts[0][0], pts[0][1])) return;
+      const holes = [];
+      innerPts.forEach((h, n) => {
+        if (!used.has(n) && pointInPolygon(h[0][0], h[0][1], pts)) { holes.push(h); used.add(n); }
+      });
+      this.addBuilding(tile, tags, pts, holes, geoSeed(ring), walls, roofs);
+    });
+  }
+
+  addBuilding(tile, tags, pts, holes, seed, walls, roofs) {
+    pts = cleanRing(pts);
     if (pts.length < 3) return;
     const area = signedArea(pts);
     if (Math.abs(area) < 4) return;
     if (area < 0) pts.reverse();
+    // holes run the other way round, so their walls face into the courtyard
+    holes = holes.map(cleanRing).filter((h) => h.length >= 3 && Math.abs(signedArea(h)) >= 1);
+    for (const h of holes) if (signedArea(h) > 0) h.reverse();
 
-    const r = hash(el.id);
+    const r = hash(seed);
     const levels = parseFloat(tags['building:levels']);
     let h = parseHeight(tags.height);
     if (!(h > 0)) h = Number.isFinite(levels) && levels > 0 ? levels * 3.2 + 1 : 7 + r * 12;
@@ -680,32 +730,42 @@ export class World {
     if (!(minH >= 0) || minH >= h) minH = 0;
     if (tags.building === 'garage' || tags.building === 'shed' || tags.building === 'roof') h = Math.min(h, 3.2);
 
+    const facade = chooseFacade(tags, h, hash(seed + 2));
     let wallColor;
     try { wallColor = tags['building:colour'] ? new THREE.Color(tags['building:colour']) : null; } catch (e) { wallColor = null; }
-    if (!wallColor) wallColor = new THREE.Color(BUILDING_COLORS[Math.floor(r * BUILDING_COLORS.length)]);
-    const roofColor = tags['roof:colour'] ? new THREE.Color(tags['roof:colour']) : new THREE.Color(ROOF_COLORS[Math.floor(hash(el.id + 1) * ROOF_COLORS.length)]);
+    if (!wallColor) {
+      wallColor = new THREE.Color(BUILDING_COLORS[Math.floor(r * BUILDING_COLORS.length)]);
+      if (!FACADES[facade].tint) wallColor.lerp(new THREE.Color(0xffffff), 0.75);
+    }
+    let roofColor;
+    try { roofColor = tags['roof:colour'] ? new THREE.Color(tags['roof:colour']) : null; } catch (e) { roofColor = null; }
+    if (!roofColor) roofColor = new THREE.Color(ROOF_COLORS[Math.floor(hash(seed + 1) * ROOF_COLORS.length)]);
     const flat = !tags['roof:shape'] || tags['roof:shape'] === 'flat';
     const topColor = flat && h > 14 ? new THREE.Color(0x6e6e70) : roofColor;
 
-    const gh = pts.map((p) => H(p[0], p[1]));
-    const zb = Math.max(...gh);
+    const mb = (walls[facade] ||= new MeshBuilder());
+    const rings = [pts, ...holes];
+    const zb = Math.max(...rings.flatMap((ring) => ring.map((p) => H(p[0], p[1]))));
     const top = zb + h;
-    let u = 0;
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i], q = pts[(i + 1) % pts.length];
-      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      const u0 = u / 4, u1 = (u + len) / 4;
-      u += len;
-      const yp = minH > 0 ? zb + minH : gh[i] - 1, yq = minH > 0 ? zb + minH : gh[(i + 1) % pts.length] - 1;
-      const v0 = (yp - zb) / 3.2, v1 = h / 3.2, v0q = (yq - zb) / 3.2;
-      const pb = [p[0], yp, p[1]], qb = [q[0], yq, q[1]], pt = [p[0], top, p[1]], qt = [q[0], top, q[1]];
-      walls.tri(pb, qt, qb, wallColor, [u0, v0, u1, v1, u1, v0q]);
-      walls.tri(pb, pt, qt, wallColor, [u0, v0, u0, v1, u1, v1]);
+    for (const ring of rings) {
+      const gh = ring.map((p) => H(p[0], p[1]));
+      let u = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const p = ring[i], q = ring[(i + 1) % ring.length];
+        const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        const u0 = u / 4, u1 = (u + len) / 4;
+        u += len;
+        const yp = minH > 0 ? zb + minH : gh[i] - 1, yq = minH > 0 ? zb + minH : gh[(i + 1) % ring.length] - 1;
+        const v0 = (yp - zb) / 3.2, v1 = h / 3.2, v0q = (yq - zb) / 3.2;
+        const pb = [p[0], yp, p[1]], qb = [q[0], yq, q[1]], pt = [p[0], top, p[1]], qt = [q[0], top, q[1]];
+        mb.tri(pb, qt, qb, wallColor, [u0, v0, u1, v1, u1, v0q]);
+        mb.tri(pb, pt, qt, wallColor, [u0, v0, u0, v1, u1, v1]);
+      }
     }
-    addPolygonFlat(roofs, pts, top, topColor);
+    addPolygonFlat(roofs, pts, top, topColor, holes);
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const p of pts) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1]); }
-    if (minH === 0) tile.buildings.push({ poly: pts, bbox: [minX, minZ, maxX, maxZ] });
+    if (minH === 0) tile.buildings.push({ poly: pts, holes, bbox: [minX, minZ, maxX, maxZ] });
   }
 
   addTrees(tile, treePos) {
@@ -755,7 +815,7 @@ export class World {
       for (const b of tile.buildings) {
         const bb = b.bbox;
         if (x < bb[0] || x > bb[2] || z < bb[1] || z > bb[3]) continue;
-        if (pointInPolygon(x, z, b.poly)) return true;
+        if (pointInPolygon(x, z, b.poly) && !b.holes.some((h) => pointInPolygon(x, z, h))) return true;
       }
       return false;
     };
