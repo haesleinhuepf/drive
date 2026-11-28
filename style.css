@@ -2,7 +2,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 #view { display: block; width: 100vw; height: 100vh; }
 #hud { position: fixed; top: 12px; left: 12px; background: rgba(0,0,0,.55); padding: 10px 14px; border-radius: 8px; }
 #speed { font-size: 32px; font-weight: 700; }
-#status { font-size: 12px; opacity: .7; white-space: pre-line; }
+#status { font-size: 9px; opacity: .7; white-space: pre-line; }
 #status:empty { display: none; }
 #log { font: 11px/1.4 ui-monospace, Consolas, monospace; max-width: 360px; }
 #log:not(:empty) { margin-top: 4px; }
@@ -11,7 +11,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 #log .log-err { color: #ff6b6b; }
 #log .log-info { color: #ddd; opacity: .8; }
 #log .fade { opacity: 0; }
-#help { position: fixed; bottom: 12px; left: 12px; max-width: calc(100vw - 270px); background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+#help { position: fixed; bottom: 12px; left: 12px; max-width: calc(100vw - 270px); background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 8px; font-size: 12px; transition: opacity 1s; }
+#help.faded { opacity: 0; pointer-events: none; }
 #location { position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 8px; font-size: 12px; white-space: nowrap; }
 #minimap { position: fixed; right: 12px; bottom: 12px; width: 220px; height: 220px; }
 #hud, #location, #minimap { pointer-events: none; }

@@ -13,6 +13,9 @@ export function tileFilename(south, west, north, east) {
 }
 
 const REQUEST_TIMEOUT = 45000;
+const MAX_ATTEMPTS_PER_SERVER = 2; // per tile, over the whole session
+const attemptsPerTile = new Map(); // tile filename -> attempts per endpoint
+let rotation = 0;
 
 // fetch that aborts with the caller's signal or after `ms` milliseconds
 async function fetchWithTimeout(url, options, signal, ms) {
@@ -32,24 +35,29 @@ async function fetchWithTimeout(url, options, signal, ms) {
   }
 }
 
-export async function fetchOsm(south, west, north, east, signal, onProgress = () => {}) {
+// Look for the tile in the local mapdata folder. Resolves to the elements, or
+// null when the file is missing or unusable.
+export async function loadCachedOsm(south, west, north, east, signal) {
   const file = tileFilename(south, west, north, east);
-  onProgress('checking local cache');
   try {
     const cached = await fetch(file, { signal });
     if (cached.ok) {
       const json = await cached.json();
       if (Array.isArray(json.elements)) {
         logEvent(`✓ ${file} (${json.elements.length} elements)`, 'ok');
-        return { elements: json.elements, source: 'cache' };
+        return json.elements;
       }
     }
-    logEvent(`· ${file} not cached`, 'info');
   } catch (e) {
     if (e.name === 'AbortError') throw e;
-    logEvent(`· ${file} not cached`, 'info');
   }
+  logEvent(`· ${file} not cached`, 'info');
+  return null;
+}
 
+// Download the tile from the Overpass servers.
+export async function downloadOsm(south, west, north, east, signal, onProgress = () => {}) {
+  const file = tileFilename(south, west, north, east);
   const bb = `${south},${west},${north},${east}`;
   const query = `[out:json][timeout:30];(
     way["highway"]["highway"!~"^(steps|proposed|construction|corridor|elevator)$"]["tunnel"!="yes"](${bb});
@@ -61,12 +69,22 @@ export async function fetchOsm(south, west, north, east, signal, onProgress = ()
     way["leisure"~"^(park|garden|pitch|playground|golf_course)$"](${bb});
     node["natural"="tree"](${bb});
   );out geom;`;
-  let lastError;
-  for (let attempt = 0; attempt < ENDPOINTS.length * 2; attempt++) {
-    const url = ENDPOINTS[attempt % ENDPOINTS.length];
+  // Attempts per server are remembered per tile across calls, so a tile that is
+  // re-queued after a failure continues with the servers it has used least.
+  let counts = attemptsPerTile.get(file);
+  if (!counts) attemptsPerTile.set(file, counts = new Array(ENDPOINTS.length).fill(0));
+  let lastError = new Error(`all Overpass servers already tried ${MAX_ATTEMPTS_PER_SERVER}× for ${file}`);
+  let prev = -1;
+  for (;;) {
+    const idx = pickEndpoint(counts, prev);
+    if (idx < 0) break;
+    counts[idx]++;
+    prev = idx;
+    const url = ENDPOINTS[idx];
     const host = hostOf(url);
+    const used = counts.reduce((a, b) => a + b, 0);
     logEvent(`… requesting ${host}`, 'info');
-    onProgress(`${host} (attempt ${attempt + 1}/${ENDPOINTS.length * 2})`);
+    onProgress(`${host} (attempt ${used}/${ENDPOINTS.length * MAX_ATTEMPTS_PER_SERVER})`);
     const t0 = performance.now();
     try {
       const res = await fetchWithTimeout(url, {
@@ -78,15 +96,35 @@ export async function fetchOsm(south, west, north, east, signal, onProgress = ()
       const json = await res.json();
       const elements = json.elements || [];
       logEvent(`✓ ${host} (${elements.length} elements, ${((performance.now() - t0) / 1000).toFixed(1)} s)`, 'ok');
+      attemptsPerTile.delete(file);
       return { elements, source: 'osm' };
     } catch (e) {
-      if (e.name === 'AbortError') throw e;
+      if (e.name === 'AbortError') {
+        counts[idx]--; // cancelled by us, not a server failure
+        throw e;
+      }
       logEvent(`✗ ${host}: ${e.message || e}`, 'err');
       lastError = e;
+      if (pickEndpoint(counts, prev) < 0) break;
       onProgress(`waiting before next attempt (${host} failed)`);
-      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      await new Promise((r) => setTimeout(r, 400 * used));
     }
   }
-  logEvent('✗ all Overpass servers failed, retrying later', 'err');
+  logEvent(`✗ all Overpass servers tried ${MAX_ATTEMPTS_PER_SERVER}× for ${file}, giving up`, 'err');
   throw lastError;
+}
+
+// Pick the server used least for this tile, never the one just tried (unless it
+// is the only one left), never one that reached the limit. Ties are broken by a
+// global rotation so concurrently loading tiles spread across servers.
+function pickEndpoint(counts, prev) {
+  let best = -1;
+  for (let k = 0; k < ENDPOINTS.length; k++) {
+    const i = (rotation + k) % ENDPOINTS.length;
+    if (counts[i] >= MAX_ATTEMPTS_PER_SERVER || i === prev) continue;
+    if (best < 0 || counts[i] < counts[best]) best = i;
+  }
+  if (best < 0 && prev >= 0 && counts[prev] < MAX_ATTEMPTS_PER_SERVER) best = prev;
+  if (best >= 0) rotation = (best + 1) % ENDPOINTS.length;
+  return best;
 }

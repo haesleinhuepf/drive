@@ -5,6 +5,8 @@ const Z = 12;
 const SIZE = 256;
 const tileUrl = (x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${x}/${y}.png`;
 const N = Math.pow(2, Z) * SIZE;
+// Real elevation differences look exaggerated in the game; flatten them by this factor.
+const VERTICAL_SCALE = 1.0;
 
 function worldPx(lat, lon) {
   const s = Math.sin((lat * Math.PI) / 180);
@@ -82,10 +84,11 @@ export class Terrain {
     return ws > 0 ? s / ws : NaN;
   }
 
-  // height in metres relative to the origin of the projection, at local coordinates
+  // height in metres relative to the origin of the projection, at local coordinates,
+  // scaled down by VERTICAL_SCALE so slopes look less dramatic
   height(x, z) {
     const g = this.proj.toGeo(x, z);
     const v = this.raw(g.lat, g.lon);
-    return Number.isFinite(v) ? v - this.base : 0;
+    return Number.isFinite(v) ? (v - this.base) * VERTICAL_SCALE : 0;
   }
 }

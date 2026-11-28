@@ -103,7 +103,7 @@ function clearTouch() {
 }
 window.addEventListener('keydown', (e) => {
   if (!dialog.classList.contains('hidden')) { if (e.key === 'Escape') closeDialog(); return; }
-  if (e.code === 'KeyM') { e.preventDefault(); if (!e.repeat) toggleMap(); return; }
+  if (e.code === 'KeyM' || (e.key === 'Escape' && mapOpen)) { e.preventDefault(); if (!e.repeat) toggleMap(); return; }
   if (mapOpen) return;
   if (e.code === 'KeyP') { e.preventDefault(); openDialog(); return; }
   if (e.code === 'KeyR') { pendingSnap = true; car.speed = car.vx = car.vz = car.spin = 0; return; }
@@ -485,6 +485,8 @@ resize();
 const camPos = new THREE.Vector3();
 let last = performance.now();
 let lastMap = 0;
+let playTime = 0;
+let helpHidden = false;
 function frame(now) {
   const frameTime = Math.min(0.25, (now - last) / 1000);
   const dt = Math.min(0.05, frameTime);
@@ -501,6 +503,11 @@ function frame(now) {
     else arrival.elapsed = Math.min(4, arrival.elapsed + frameTime);
   } else {
     simulate(dt);
+    playTime += frameTime;
+    if (!helpHidden && playTime >= 60) {
+      helpHidden = true;
+      $('help').classList.add('faded');
+    }
   }
   world.update(car, car.x, car.z, dt);
   $('downloadTile').disabled = !world.isTileReady(car.x, car.z);

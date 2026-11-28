@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { fetchOsm, tileFilename } from './osm.js';
+import { loadCachedOsm, downloadOsm, tileFilename } from './osm.js';
 import { Terrain } from './terrain.js';
 import { hash, buildPedestrian, animatePedestrian } from './actors.js';
 import { Traffic, roadLayout, PLAYER_SIZE } from './traffic.js';
@@ -811,7 +811,7 @@ export class World {
     this.mapTileNames = new Map(); // "i,j" -> tile filename, for the full map
     this.loading = new Set(); // tiles currently being fetched
     this.queue = [];
-    this.active = 0;
+    this.downloading = 0; // tiles currently being fetched from Overpass servers
     this.errors = 0;
     this.terrain = new Terrain(projection);
     this.seedPoint = { x: 0, z: 0 };
@@ -863,6 +863,7 @@ export class World {
         this.tiles.set(key, t);
         this.root.add(t.group);
         this.queue.push(t);
+        this.probeCache(t);
       }
     }
     // unload far tiles
@@ -874,7 +875,15 @@ export class World {
     }
     this.queue = this.queue.filter((t) => this.tiles.get(`${t.i},${t.j}`) === t);
     this.queue.sort((a, b) => Math.hypot(a.cx - px, a.cz - pz) - Math.hypot(b.cx - px, b.cz - pz));
-    while (this.active < 2 && this.queue.length) this.load(this.queue.shift());
+    // tiles found in the local mapdata folder are built right away
+    for (const t of this.queue.filter((t) => t.cached)) {
+      this.queue.splice(this.queue.indexOf(t), 1);
+      this.load(t);
+    }
+    // servers are only asked once every queued tile has been looked up locally
+    if (this.queue.every((t) => t.cached === false)) {
+      while (this.downloading < 2 && this.queue.length) this.load(this.queue.shift());
+    }
 
     // level of detail
     for (const t of this.tiles.values()) {
@@ -984,20 +993,38 @@ export class World {
     }
   }
 
+  tileBounds(tile) {
+    const a = this.proj.toGeo(tile.i * TILE, (tile.j + 1) * TILE);
+    const b = this.proj.toGeo((tile.i + 1) * TILE, tile.j * TILE);
+    return [a.lat, a.lon, b.lat, b.lon];
+  }
+
+  // Look the tile up in the local mapdata folder. Sets tile.cached to the
+  // elements when found, to false when not (undefined while still looking).
+  probeCache(tile) {
+    const bounds = this.tileBounds(tile);
+    tile.filename = tileFilename(...bounds);
+    loadCachedOsm(...bounds, tile.abort.signal)
+      .then((elements) => { tile.cached = elements || false; })
+      .catch((e) => { if (e.name !== 'AbortError') tile.cached = false; });
+  }
+
   async load(tile) {
-    this.active++;
+    const fromCache = !!tile.cached;
+    if (!fromCache) this.downloading++;
     this.loading.add(tile);
     tile.loadStart = performance.now();
     tile.osmPhase = 'starting';
     try {
-      const a = this.proj.toGeo(tile.i * TILE, (tile.j + 1) * TILE);
-      const b = this.proj.toGeo((tile.i + 1) * TILE, tile.j * TILE);
-      tile.filename = tileFilename(a.lat, a.lon, b.lat, b.lon);
+      const bounds = this.tileBounds(tile);
+      const osm = fromCache
+        ? Promise.resolve({ elements: tile.cached, source: 'cache' })
+        : downloadOsm(...bounds, tile.abort.signal, (p) => { tile.osmPhase = p; });
       const [, data] = await Promise.all([
-        this.terrain.ensure(a.lat, a.lon, b.lat, b.lon).catch(() => {}),
-        fetchOsm(a.lat, a.lon, b.lat, b.lon, tile.abort.signal, (p) => { tile.osmPhase = p; })
-          .then((d) => { tile.osmPhase = 'done'; return d; }),
+        this.terrain.ensure(...bounds).catch(() => {}),
+        osm.then((d) => { tile.osmPhase = 'done'; return d; }),
       ]);
+      tile.cached = undefined; // free the memory, tile.elements keeps them
       if (tile.abort.signal.aborted) return;
       tile.osmPhase = 'building 3D scene';
       this.build(tile, data.elements);
@@ -1015,7 +1042,7 @@ export class World {
         this.disposeTile(tile);
       }
     } finally {
-      this.active--;
+      if (!fromCache) this.downloading--;
       this.loading.delete(tile);
     }
   }
