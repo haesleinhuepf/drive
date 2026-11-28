@@ -90,6 +90,7 @@ let proj = new Projection(DEFAULT.lat, DEFAULT.lon);
 const world = new World(scene, proj, (s) => { $('status').textContent = s; });
 const car = { x: 0, y: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0 };
 let pendingSnap = true;
+let arrival = { wait: 0, elapsed: 0 };
 
 function placeCar(x, z, heading) {
   car.x = x; car.z = z; car.heading = heading; car.speed = 0; car.steer = 0; car.pitch = 0;
@@ -100,6 +101,7 @@ function goTo(place) {
   world.reset(proj);
   placeCar(0, 0, 0);
   pendingSnap = true;
+  arrival = { wait: 0, elapsed: 0 };
   $('place').textContent = place.name;
   history.replaceState(null, '', `?lat=${place.lat.toFixed(5)}&lon=${place.lon.toFixed(5)}`);
 }
@@ -210,13 +212,19 @@ window.addEventListener('resize', resize);
 resize();
 
 const camPos = new THREE.Vector3();
-let camInit = false;
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const frameTime = Math.min(0.25, (now - last) / 1000);
+  const dt = Math.min(0.05, frameTime);
   last = now;
   if (pendingSnap) snapToRoad();
-  simulate(dt);
+  if (arrival) {
+    car.y = world.heightAt(car.x, car.z);
+    if (pendingSnap && arrival.wait < 3) arrival.wait += frameTime;
+    else arrival.elapsed = Math.min(4, arrival.elapsed + frameTime);
+  } else {
+    simulate(dt);
+  }
   world.update(car, car.x, car.z, dt);
 
   carMesh.position.set(car.x, car.y, car.z);
@@ -228,10 +236,18 @@ function frame(now) {
   const dist = 8 + Math.min(Math.abs(car.speed) * 0.12, 8);
   const cx = car.x - fx * dist, cz = car.z - fz * dist;
   const target = new THREE.Vector3(cx, Math.max(car.y + 3.6 + Math.abs(car.speed) * 0.03, world.heightAt(cx, cz) + 1.8), cz);
-  if (!camInit) { camPos.copy(target); camInit = true; }
-  camPos.lerp(target, Math.min(1, dt * 6));
+  const look = new THREE.Vector3(car.x + fx * 6, car.y + 1.4 + Math.sin(car.pitch) * 6, car.z + fz * 6);
+  if (arrival) {
+    const t = arrival.elapsed / 4;
+    const smooth = t * t * (3 - 2 * t);
+    camPos.set(car.x - fx * 0.1, car.y + 500, car.z - fz * 0.1).lerp(target, smooth);
+    look.lerpVectors(new THREE.Vector3(car.x, car.y + 1.4, car.z), look, smooth);
+    if (t === 1) arrival = null;
+  } else {
+    camPos.lerp(target, Math.min(1, dt * 6));
+  }
   camera.position.copy(camPos);
-  camera.lookAt(car.x + fx * 6, car.y + 1.4 + Math.sin(car.pitch) * 6, car.z + fz * 6);
+  camera.lookAt(look);
   camera.fov = 65 + Math.min(Math.abs(car.speed) * 0.2, 25);
   camera.updateProjectionMatrix();
 

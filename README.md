@@ -34,6 +34,7 @@ and open <http://localhost:8000>. (ES modules require http, opening `index.html`
 On a smartphone or tablet, on-screen buttons appear (◀ ▶ to steer, ▲ ▼ for gas and brake, TURBO).
 
 A place can also be given in the URL: `?lat=48.8584&lon=2.2945`.
+On startup and after changing places, the camera descends from an overhead map view; driving controls become active after landing.
 
 ## Rendering
 
