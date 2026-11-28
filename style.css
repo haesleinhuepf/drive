@@ -19,3 +19,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 .buttons button { padding: 8px 16px; border: 0; border-radius: 6px; cursor: pointer; background: #444; color: #fff; }
 .buttons button[type=submit] { background: #2d7ff9; }
 #dialogMsg { margin-top: 8px; font-size: 12px; color: #fc8; }
+html, body { touch-action: none; -webkit-user-select: none; user-select: none; }
+#touch { display: none; position: fixed; left: 0; right: 0; bottom: 20px; padding: 0 16px; justify-content: space-between; pointer-events: none; }
+#touch .pad { display: flex; gap: 12px; align-items: flex-end; }
+#touch button { pointer-events: auto; touch-action: none; width: 76px; height: 76px; border-radius: 50%; border: 2px solid rgba(255,255,255,.6); background: rgba(0,0,0,.45); color: #fff; font-size: 26px; }
+#touch button.turbo { width: 64px; height: 64px; font-size: 12px; font-weight: 700; background: rgba(214,70,20,.6); }
+#touch button.active { background: rgba(45,127,249,.75); }
+@media (pointer: coarse) {
+  #touch { display: flex; }
+  #help { display: none; }
+  #credit { bottom: 2px; right: 50%; transform: translateX(50%); }
+  #changePlace { padding: 8px 10px; }
+}

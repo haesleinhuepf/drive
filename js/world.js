@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fetchOsm } from './osm.js';
+import { Terrain } from './terrain.js';
 
 export const TILE = 600;
 const NEAR_DIST = 380; // tiles closer than this get the detailed (near) representation
@@ -22,6 +23,8 @@ const LANDUSE = {
   pitch: 0x5b9a5a, playground: 0x9aa088, golf_course: 0x72a85a,
   residential: 0x8e9086, industrial: 0x8b8a86, commercial: 0x92918c, retail: 0x92918c,
 };
+
+let H = () => 0; // terrain height lookup used while building a tile
 
 function hash(n) {
   let h = Math.imul(n | 0, 0x9e3779b1) ^ 0x85ebca6b;
@@ -84,9 +87,19 @@ function dedupe(pts) {
   return out;
 }
 
-// Flat ribbon along a polyline with mitered joints.
+function densify(pts, step) {
+  const out = [pts[0]];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step);
+    for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+  }
+  return out;
+}
+
+// Ribbon along a polyline with mitered joints, draped over the terrain.
 function addRibbon(mb, pts, width, y, color) {
-  pts = dedupe(pts);
+  pts = densify(dedupe(pts), 8);
   const n = pts.length;
   if (n < 2) return;
   const segN = [];
@@ -109,8 +122,9 @@ function addRibbon(mb, pts, width, y, color) {
       s = Math.min(2, 1 / Math.max(d, 0.5));
     }
     const h = (width / 2) * s;
-    L.push([pts[i][0] + nx * h, y, pts[i][1] + nz * h]);
-    R.push([pts[i][0] - nx * h, y, pts[i][1] - nz * h]);
+    const lx = pts[i][0] + nx * h, lz = pts[i][1] + nz * h, rx = pts[i][0] - nx * h, rz = pts[i][1] - nz * h;
+    L.push([lx, y + H(lx, lz), lz]);
+    R.push([rx, y + H(rx, rz), rz]);
   }
   for (let i = 0; i < n - 1; i++) {
     mb.tri(L[i], L[i + 1], R[i], color);
@@ -258,15 +272,19 @@ export class World {
     this.queue = [];
     this.active = 0;
     this.errors = 0;
+    this.terrain = new Terrain(projection);
     this.root = new THREE.Group();
     scene.add(this.root);
   }
+
+  heightAt(x, z) { return this.terrain.height(x, z); }
 
   reset(projection) {
     for (const t of this.tiles.values()) t.dispose();
     this.tiles.clear();
     this.queue = [];
     this.proj = projection;
+    this.terrain = new Terrain(projection);
   }
 
   tileAt(x, z) { return this.tiles.get(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`); }
@@ -319,7 +337,10 @@ export class World {
     try {
       const a = this.proj.toGeo(tile.i * TILE, (tile.j + 1) * TILE);
       const b = this.proj.toGeo((tile.i + 1) * TILE, tile.j * TILE);
-      const elements = await fetchOsm(a.lat, a.lon, b.lat, b.lon, tile.abort.signal);
+      const [, elements] = await Promise.all([
+        this.terrain.ensure(a.lat, a.lon, b.lat, b.lon).catch(() => {}),
+        fetchOsm(a.lat, a.lon, b.lat, b.lon, tile.abort.signal),
+      ]);
       this.build(tile, elements);
       tile.ready = true;
       this.errors = 0;
@@ -337,9 +358,11 @@ export class World {
 
   build(tile, elements) {
     const P = this.proj;
+    const terrain = this.terrain;
+    H = (x, z) => terrain.height(x, z);
     const own = (x, z) => Math.floor(x / TILE) === tile.i && Math.floor(z / TILE) === tile.j;
 
-    const landFar = new MeshBuilder(), landNear = new MeshBuilder();
+    const landPolys = [];
     const water = new MeshBuilder();
     const roadsMb = new MeshBuilder(); // used by near and far
     const detail = new MeshBuilder(); // sidewalks & markings (near only)
@@ -380,15 +403,14 @@ export class World {
       } else if (tags.waterway) {
         addRibbon(water, pts, tags.waterway === 'river' ? 12 : tags.waterway === 'canal' ? 8 : 2.5, 0.03, new THREE.Color(0x3b6e92));
       } else if (tags.natural === 'water') {
-        if (own(pts[0][0], pts[0][1])) addPolygonFlat(water, pts, 0.03, new THREE.Color(0x3b6e92));
+        landPolys.push({ pts, color: 0x3b6e92, prio: 2 });
       } else {
         const kind = tags.landuse || tags.leisure || tags.natural;
         const col = LANDUSE[kind];
-        if (col === undefined || !own(pts[0][0], pts[0][1])) continue;
+        if (col === undefined) continue;
         const isWood = kind === 'forest' || kind === 'wood';
-        const y = ['residential', 'industrial', 'commercial', 'retail'].includes(kind) ? 0.005 : 0.01;
-        addPolygonFlat(landFar, pts, y, new THREE.Color(col));
-        if (isWood) woods.push(pts);
+        landPolys.push({ pts, color: col, prio: ['residential', 'industrial', 'commercial', 'retail'].includes(kind) ? 0 : 1 });
+        if (isWood && own(pts[0][0], pts[0][1])) woods.push(pts);
       }
     }
 
@@ -415,15 +437,7 @@ export class World {
       return m;
     };
 
-    // flat ground layers (landuse is simple in both LODs)
-    if (!landFar.empty) {
-      const g = disp(landFar.build());
-      for (const grp of [tile.near, tile.far]) {
-        const m = new THREE.Mesh(g, grp === tile.near ? materials.flatNear : materials.flatFar);
-        m.receiveShadow = grp === tile.near;
-        grp.add(m);
-      }
-    }
+    this.addTerrain(tile, landPolys, disp);
     if (!water.empty) {
       const g = disp(water.build());
       for (const grp of [tile.near, tile.far]) grp.add(new THREE.Mesh(g, grp === tile.near ? materials.water : materials.flatFar));
@@ -456,6 +470,58 @@ export class World {
     this.addTrees(tile, treePos);
   }
 
+  // Terrain mesh following the elevation data, textured with the rasterised land use.
+  addTerrain(tile, landPolys, disp) {
+    const S = 512, N = 60;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#a3b08a';
+    g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 4000; i++) {
+      g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},${Math.random() * 0.05})`;
+      g.fillRect(Math.random() * S, Math.random() * S, 3, 3);
+    }
+    const x0 = tile.i * TILE, z0 = tile.j * TILE;
+    landPolys.sort((a, b) => a.prio - b.prio);
+    for (const lp of landPolys) {
+      g.fillStyle = '#' + lp.color.toString(16).padStart(6, '0');
+      g.beginPath();
+      lp.pts.forEach((p, k) => {
+        const px = ((p[0] - x0) / TILE) * S, py = ((p[1] - z0) / TILE) * S;
+        if (k) g.lineTo(px, py); else g.moveTo(px, py);
+      });
+      g.closePath();
+      g.fill();
+    }
+    const tex = disp(new THREE.CanvasTexture(c));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+
+    const pos = new Float32Array((N + 1) * (N + 1) * 3), uv = new Float32Array((N + 1) * (N + 1) * 2);
+    const idx = [];
+    for (let b = 0; b <= N; b++) {
+      for (let a = 0; a <= N; a++) {
+        const k = b * (N + 1) + a, x = x0 + (a / N) * TILE, z = z0 + (b / N) * TILE;
+        pos.set([x, H(x, z) - 0.15, z], k * 3);
+        uv.set([a / N, 1 - b / N], k * 2);
+        if (a < N && b < N) idx.push(k, k + N + 1, k + 1, k + 1, k + N + 1, k + N + 2);
+      }
+    }
+    const geo = disp(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    const nearM = disp(new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
+    const farM = disp(new THREE.MeshLambertMaterial({ map: tex }));
+    const nm = new THREE.Mesh(geo, nearM);
+    nm.receiveShadow = true;
+    tile.near.add(nm);
+    tile.far.add(new THREE.Mesh(geo, farM));
+  }
+
   addBuilding(tile, el, tags, pts, walls, roofs) {
     pts = dedupe(pts);
     if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
@@ -479,18 +545,22 @@ export class World {
     const flat = !tags['roof:shape'] || tags['roof:shape'] === 'flat';
     const topColor = flat && h > 14 ? new THREE.Color(0x6e6e70) : roofColor;
 
+    const gh = pts.map((p) => H(p[0], p[1]));
+    const zb = Math.max(...gh);
+    const top = zb + h;
     let u = 0;
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i], q = pts[(i + 1) % pts.length];
       const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
       const u0 = u / 4, u1 = (u + len) / 4;
       u += len;
-      const v0 = minH / 3.2, v1 = h / 3.2;
-      const pb = [p[0], minH, p[1]], qb = [q[0], minH, q[1]], pt = [p[0], h, p[1]], qt = [q[0], h, q[1]];
-      walls.tri(pb, qt, qb, wallColor, [u0, v0, u1, v1, u1, v0]);
+      const yp = minH > 0 ? zb + minH : gh[i] - 1, yq = minH > 0 ? zb + minH : gh[(i + 1) % pts.length] - 1;
+      const v0 = (yp - zb) / 3.2, v1 = h / 3.2, v0q = (yq - zb) / 3.2;
+      const pb = [p[0], yp, p[1]], qb = [q[0], yq, q[1]], pt = [p[0], top, p[1]], qt = [q[0], top, q[1]];
+      walls.tri(pb, qt, qb, wallColor, [u0, v0, u1, v1, u1, v0q]);
       walls.tri(pb, pt, qt, wallColor, [u0, v0, u0, v1, u1, v1]);
     }
-    addPolygonFlat(roofs, pts, h, topColor);
+    addPolygonFlat(roofs, pts, top, topColor);
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const p of pts) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1]); }
     if (minH === 0) tile.buildings.push({ poly: pts, bbox: [minX, minZ, maxX, maxZ] });
@@ -517,11 +587,12 @@ export class World {
       const th = 7 + r * 6;
       const crownR = 2 + r * 1.8;
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r * 6.28);
-      s.set(1, th * 0.45, 1); p.set(x, 0, z);
+      const gy = H(x, z);
+      s.set(1, th * 0.45, 1); p.set(x, gy, z);
       m.compose(p, q, s); trunkN.setMatrixAt(i, m);
-      s.set(crownR, crownR * 1.15, crownR); p.set(x, th * 0.45 + crownR * 0.8, z);
+      s.set(crownR, crownR * 1.15, crownR); p.set(x, gy + th * 0.45 + crownR * 0.8, z);
       m.compose(p, q, s); crownN.setMatrixAt(i, m);
-      s.set(crownR, crownR * 1.6, crownR); p.set(x, th * 0.4, z);
+      s.set(crownR, crownR * 1.6, crownR); p.set(x, gy + th * 0.4, z);
       m.compose(p, q, s); crownF.setMatrixAt(i, m);
       col.setHSL(0.25 + hash(id + 5) * 0.08, 0.4 + r * 0.15, 0.22 + hash(id + 9) * 0.12);
       crownN.setColorAt(i, col);

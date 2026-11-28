@@ -3,12 +3,13 @@ import { Projection, geocode } from './geo.js';
 import { World, getGroundTexture } from './world.js';
 
 const $ = (id) => document.getElementById(id);
+const COARSE = window.matchMedia('(pointer: coarse)').matches;
 const DEFAULT = { lat: 51.3407, lon: 12.3747, name: 'Marktplatz, Leipzig, Germany' }; // inner city of Leipzig
 
 // ---------- renderer / scene ----------
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, COARSE ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -39,7 +40,7 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff1dc, 2.6);
 const SUN_DIR = new THREE.Vector3(0.5, 0.75, 0.35).normalize();
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(COARSE ? 1024 : 2048, COARSE ? 1024 : 2048);
 const sc = sun.shadow.camera;
 sc.left = sc.bottom = -110; sc.right = sc.top = 110; sc.near = 1; sc.far = 500;
 sun.shadow.bias = -0.0004;
@@ -87,11 +88,11 @@ scene.add(carMesh);
 // ---------- state ----------
 let proj = new Projection(DEFAULT.lat, DEFAULT.lon);
 const world = new World(scene, proj, (s) => { $('status').textContent = s; });
-const car = { x: 0, z: 0, heading: 0, speed: 0, steer: 0 };
+const car = { x: 0, y: 0, z: 0, heading: 0, speed: 0, steer: 0, pitch: 0 };
 let pendingSnap = true;
 
 function placeCar(x, z, heading) {
-  car.x = x; car.z = z; car.heading = heading; car.speed = 0; car.steer = 0;
+  car.x = x; car.z = z; car.heading = heading; car.speed = 0; car.steer = 0; car.pitch = 0;
 }
 
 function goTo(place) {
@@ -143,6 +144,16 @@ $('placeForm').addEventListener('submit', async (e) => {
   }
 });
 
+// touch controls: on-screen buttons feed the same key set as the keyboard
+for (const btn of document.querySelectorAll('#touch button')) {
+  const code = btn.dataset.key;
+  const down = (e) => { e.preventDefault(); btn.setPointerCapture(e.pointerId); keys.add(code); btn.classList.add('active'); };
+  const up = () => { keys.delete(code); btn.classList.remove('active'); };
+  btn.addEventListener('pointerdown', down);
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(ev, up);
+}
+$('touch').addEventListener('contextmenu', (e) => e.preventDefault());
+
 // ---------- simulation ----------
 const WHEELBASE = 2.6;
 function simulate(dt) {
@@ -172,6 +183,11 @@ function simulate(dt) {
   const rearHit = world.hitsBuilding(nx - fx * 2.1, nz - fz * 2.1);
   if (frontHit || rearHit) car.speed *= -0.25;
   else { car.x = nx; car.z = nz; }
+  const hf = world.heightAt(car.x + fx * 2.1, car.z + fz * 2.1), hb = world.heightAt(car.x - fx * 2.1, car.z - fz * 2.1);
+  car.y = (hf + hb) / 2;
+  car.pitch += (Math.atan2(hf - hb, 4.2) - car.pitch) * Math.min(1, dt * 10);
+  const slope = Math.sin(car.pitch);
+  car.speed -= slope * 9.81 * 0.6 * dt;
 }
 
 function snapToRoad() {
@@ -203,24 +219,26 @@ function frame(now) {
   simulate(dt);
   world.update(car, car.x, car.z, dt);
 
-  carMesh.position.set(car.x, 0, car.z);
-  carMesh.rotation.y = car.heading;
+  carMesh.position.set(car.x, car.y, car.z);
+  carMesh.rotation.order = 'YXZ';
+  carMesh.rotation.set(car.pitch, car.heading, 0);
   for (const w of carMesh.userData.wheels) w.rotation.x -= car.speed * dt / 0.34;
 
   const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
   const dist = 8 + Math.min(Math.abs(car.speed) * 0.12, 8);
-  const target = new THREE.Vector3(car.x - fx * dist, 3.6 + Math.abs(car.speed) * 0.03, car.z - fz * dist);
+  const cx = car.x - fx * dist, cz = car.z - fz * dist;
+  const target = new THREE.Vector3(cx, Math.max(car.y + 3.6 + Math.abs(car.speed) * 0.03, world.heightAt(cx, cz) + 1.8), cz);
   if (!camInit) { camPos.copy(target); camInit = true; }
   camPos.lerp(target, Math.min(1, dt * 6));
   camera.position.copy(camPos);
-  camera.lookAt(car.x + fx * 6, 1.4, car.z + fz * 6);
+  camera.lookAt(car.x + fx * 6, car.y + 1.4 + Math.sin(car.pitch) * 6, car.z + fz * 6);
   camera.fov = 65 + Math.min(Math.abs(car.speed) * 0.2, 25);
   camera.updateProjectionMatrix();
 
   sky.position.copy(camera.position);
-  ground.position.set(Math.round(car.x / 8) * 8, 0, Math.round(car.z / 8) * 8);
+  ground.position.set(Math.round(car.x / 8) * 8, car.y - 3, Math.round(car.z / 8) * 8);
   const snap = 4;
-  sun.target.position.set(Math.round(car.x / snap) * snap, 0, Math.round(car.z / snap) * snap);
+  sun.target.position.set(Math.round(car.x / snap) * snap, car.y, Math.round(car.z / snap) * snap);
   sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 220);
 
   $('speed').textContent = `${Math.round(Math.abs(car.speed) * 3.6)} km/h`;
