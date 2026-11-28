@@ -123,6 +123,16 @@ window.addEventListener('blur', () => keys.clear());
 function openDialog() { keys.clear(); dialog.classList.remove('hidden'); input.value = ''; $('results').innerHTML = ''; $('dialogMsg').textContent = ''; input.focus(); }
 function closeDialog() { dialog.classList.add('hidden'); }
 $('changePlace').addEventListener('click', openDialog);
+$('downloadTile').addEventListener('click', () => {
+  const tile = world.tileAt(car.x, car.z);
+  if (!tile?.ready) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ elements: tile.elements })], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = tile.filename.split('/').pop();
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 $('cancelPlace').addEventListener('click', closeDialog);
 $('placeForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -226,6 +236,7 @@ function frame(now) {
     simulate(dt);
   }
   world.update(car, car.x, car.z, dt);
+  $('downloadTile').disabled = !world.isTileReady(car.x, car.z);
 
   carMesh.position.set(car.x, car.y, car.z);
   carMesh.rotation.order = 'YXZ';
