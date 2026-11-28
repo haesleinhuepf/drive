@@ -172,6 +172,12 @@ $('placeForm').addEventListener('submit', async (e) => {
 
 // ---------- touch controls ----------
 const touchPad = $('touch');
+// The joystick stays hidden until the user touches the screen for the first time.
+window.addEventListener('pointerdown', function showTouchPad(e) {
+  if (e.pointerType !== 'touch') return;
+  touchPad.classList.add('visible');
+  window.removeEventListener('pointerdown', showTouchPad, true);
+}, true);
 touchPad.addEventListener('pointerdown', (e) => {
   if (touch.pointer !== null) return;
   e.preventDefault();
@@ -243,7 +249,7 @@ function simulate(dt) {
   const left = keys.has('KeyA') || keys.has('ArrowLeft');
   const right = keys.has('KeyD') || keys.has('ArrowRight');
   const throttle = THREE.MathUtils.clamp((fwd ? 1 : back ? -1 : 0) - (Math.abs(touch.y) > 0.1 ? touch.y : 0), -1, 1);
-  const steering = THREE.MathUtils.clamp((left ? 1 : 0) - (right ? 1 : 0) - (Math.abs(touch.x) > 0.1 ? touch.x : 0), -1, 1);
+  const steering = THREE.MathUtils.clamp((left ? 1 : 0) - (right ? 1 : 0) - (Math.abs(touch.x) > 0.1 ? touch.x * 0.5 : 0), -1, 1);
   const maxSpeed = turbo ? 110 : 28;
   const accel = turbo ? 70 : 12;
   const traction = world.isOnRoad(car.x, car.z) ? 1 : 0.4;
