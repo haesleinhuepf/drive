@@ -26,6 +26,7 @@ export async function fetchOsm(south, west, north, east, signal) {
   const query = `[out:json][timeout:30];(
     way["highway"]["highway"!~"^(steps|proposed|construction|corridor|elevator)$"]["tunnel"!="yes"](${bb});
     way["building"](${bb});
+    relation["building"]["type"="multipolygon"](${bb});
     way["waterway"~"^(river|stream|canal)$"](${bb});
     way["natural"~"^(water|wood)$"](${bb});
     way["landuse"~"^(forest|grass|meadow|recreation_ground|village_green|cemetery|farmland|residential|industrial|commercial|retail)$"](${bb});

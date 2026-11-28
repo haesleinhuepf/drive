@@ -45,6 +45,11 @@ On startup and after changing places, the camera descends from an overhead map v
   Traffic includes trucks, yellow single-deck coaches, blue or red double-deck coaches, and rare yellow taxis.
 * Elevation: terrain height comes from the public Terrarium elevation tiles (loaded client-side). Streets, buildings and trees follow the terrain, the car pitches with the slope and slows down uphill.
 * Building heights come from OSM tags (`height`, `building:levels`), colours from `building:colour` where available.
+* Complex buildings mapped as multipolygon relations (e.g. blocks with inner courtyards) are rendered with their courtyards.
+* Walls use one of 27 procedural facades (e.g. old town, art nouveau, baroque, gothic, sandstone, several brick types,
+  glass curtain walls, concrete panel and brutalist, balconies and loggias, timber, tiles, industrial, parking decks),
+  chosen from the building type (`building=*`) and material tags (`building:material`, `building:facade:material`). The choice is derived from the building's geographic coordinates,
+  so a building always looks the same.
 * Buildings are solid – the car collides with them.
 
 ## Map tile cache
