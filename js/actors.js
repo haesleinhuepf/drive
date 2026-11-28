@@ -267,11 +267,102 @@ export function buildVehicle(type, color, { player = false } = {}) {
   return group;
 }
 
-export function buildPedestrian(color) {
-  const group = new THREE.Group(), clothes = actorMaterial(color), skin = actorMaterial(0xd0a47d);
-  addActorPart(group, actorGeometries.box, clothes, [0, 0.95, 0], [0.42, 0.75, 0.28]);
-  addActorPart(group, actorGeometries.head, skin, [0, 1.55, 0], [0.28, 0.32, 0.28]);
-  addActorPart(group, actorGeometries.box, actorMaterial(0x30343a), [-0.12, 0.4, 0], [0.13, 0.65, 0.16]);
-  addActorPart(group, actorGeometries.box, actorMaterial(0x30343a), [0.12, 0.4, 0], [0.13, 0.65, 0.16]);
+// ---------- pedestrians ----------
+const SKIN = [0xf3d0b0, 0xe8b893, 0xd09a6c, 0xb07a4f, 0x8a5a36, 0x5e3b22, 0x3f2716];
+const HAIR = [0x1b1612, 0x2e2119, 0x4a3324, 0x7a5434, 0xc9a36a, 0xe2c88f, 0x8c3a1e, 0x9a9690, 0xdedbd5];
+const TOPS = [0x314e70, 0x793f38, 0x536846, 0x50435e, 0x9a7046, 0xd8d4cb, 0x2b2b2e, 0xb5452f, 0x3d7a8c, 0xe0b23a];
+const BOTTOMS = [0x30343a, 0x27354d, 0x4b4f55, 0x5d4a38, 0x1e1f22, 0x7d7466];
+const SHOES = [0x17191b, 0x3b2a1f, 0xe8e6e1, 0x55585c];
+const pedestrianMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+const nonIndexed = {
+  box: actorGeometries.box.toNonIndexed(),
+  head: actorGeometries.head.toNonIndexed(),
+};
+
+// Merges [shape, color, position, scale] parts into one vertex-coloured mesh.
+function coloredMesh(parts) {
+  const geos = parts.map(([shape, color, pos, scale]) => {
+    const g = nonIndexed[shape].clone();
+    g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...pos), new THREE.Quaternion(), new THREE.Vector3(...scale)));
+    const c = new THREE.Color(color), n = g.attributes.position.count, col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+  });
+  const count = geos.reduce((n, g) => n + g.attributes.position.count, 0);
+  const attrs = { position: new Float32Array(count * 3), normal: new Float32Array(count * 3), color: new Float32Array(count * 3) };
+  let k = 0;
+  for (const g of geos) {
+    for (const name in attrs) attrs[name].set(g.attributes[name].array, k * 3);
+    k += g.attributes.position.count;
+    g.dispose();
+  }
+  const geometry = new THREE.BufferGeometry();
+  for (const name in attrs) geometry.setAttribute(name, new THREE.BufferAttribute(attrs[name], 3));
+  geometry.computeBoundingSphere();
+  return new THREE.Mesh(geometry, pedestrianMaterial);
+}
+
+// A pedestrian facing -z, varied by seed. Limbs hang from pivots at hips and shoulders; see animatePedestrian.
+export function buildPedestrian(seed) {
+  const pick = (list, n) => list[Math.floor(hash(seed + n) * list.length)];
+  const skin = pick(SKIN, 31), hair = pick(HAIR, 32), top = pick(TOPS, 33), bottom = pick(BOTTOMS, 34), shoe = pick(SHOES, 35);
+  const hairStyle = Math.floor(hash(seed + 36) * 7);
+  const skirt = hash(seed + 37) < 0.2, longSleeves = hash(seed + 38) < 0.55, backpack = hash(seed + 39) < 0.15;
+  const legColor = skirt && hash(seed + 40) < 0.5 ? skin : bottom;
+
+  const group = new THREE.Group(), rig = new THREE.Group();
+  group.add(rig);
+  group.scale.setScalar(0.9 + hash(seed + 41) * 0.18);
+
+  const body = [
+    ['box', top, [0, 1.13, 0], [0.4, 0.56, 0.24]], // torso
+    ['box', skirt ? top : bottom, skirt ? [0, 0.74, 0] : [0, 0.84, 0], skirt ? [0.44, 0.4, 0.28] : [0.38, 0.16, 0.22]],
+    ['box', skin, [0, 1.44, 0], [0.11, 0.08, 0.11]], // neck
+    ['head', skin, [0, 1.59, 0], [0.24, 0.29, 0.26]],
+    ['box', skin, [0, 1.58, -0.13], [0.04, 0.06, 0.04]], // nose
+  ];
+  const cap = ['head', hair, [0, 1.65, 0.015], [0.26, 0.18, 0.28]];
+  if (hairStyle === 0) body.push(cap); // short
+  else if (hairStyle === 1) body.push(cap, ['box', hair, [0, 1.48, 0.1], [0.26, 0.34, 0.09]]); // long
+  else if (hairStyle === 2) body.push(cap, ['box', hair, [0, 1.52, 0.17], [0.07, 0.24, 0.07]]); // ponytail
+  else if (hairStyle === 3) body.push(cap, ['head', hair, [0, 1.73, 0.09], [0.12, 0.11, 0.12]]); // bun
+  else if (hairStyle === 4) body.push(['head', hair, [0, 1.67, 0.02], [0.27, 0.2, 0.29]], ['head', hair, [0, 1.59, 0.02], [0.3, 0.26, 0.29]]); // curly / afro
+  else if (hairStyle === 5) { // cap
+    const hat = pick(TOPS, 42);
+    body.push(['head', hat, [0, 1.67, 0.01], [0.265, 0.16, 0.285]], ['box', hat, [0, 1.66, -0.17], [0.2, 0.02, 0.13]]);
+  } // 6: bald
+  if (backpack) body.push(['box', pick(BOTTOMS, 43), [0, 1.13, 0.18], [0.3, 0.38, 0.12]]);
+  rig.add(coloredMesh(body));
+
+  const limb = (x, y, parts) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, y, 0);
+    pivot.add(coloredMesh(parts));
+    rig.add(pivot);
+    return pivot;
+  };
+  const legs = [-1, 1].map((sx) => limb(sx * 0.1, 0.86, [
+    ['box', legColor, [0, -0.4, 0], [0.14, 0.8, 0.16]],
+    ['box', shoe, [0, -0.82, -0.04], [0.14, 0.08, 0.25]],
+  ]));
+  const arms = [-1, 1].map((sx) => limb(sx * 0.26, 1.36, [
+    ['box', top, [0, -0.15, 0], [0.11, 0.32, 0.13]],
+    ['box', longSleeves ? top : skin, [0, -0.44, 0], [0.095, 0.3, 0.11]],
+    ['box', skin, [0, -0.64, 0], [0.085, 0.1, 0.1]], // hand
+  ]));
+  group.userData.rig = { rig, legs, arms };
   return group;
+}
+
+// Swings legs and arms for a pedestrian that has walked `distance` metres.
+const STRIDE = 1.3;
+export function animatePedestrian(mesh, distance) {
+  const { rig, legs, arms } = mesh.userData.rig;
+  const a = (distance / STRIDE) * Math.PI * 2, s = Math.sin(a);
+  legs[0].rotation.x = s * 0.45;
+  legs[1].rotation.x = -s * 0.45;
+  arms[0].rotation.x = -s * 0.4;
+  arms[1].rotation.x = s * 0.4;
+  rig.position.y = Math.abs(Math.cos(a)) * 0.03;
 }

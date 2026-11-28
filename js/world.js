@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { fetchOsm, tileFilename } from './osm.js';
 import { Terrain } from './terrain.js';
-import { hash, buildPedestrian } from './actors.js';
+import { hash, buildPedestrian, animatePedestrian } from './actors.js';
 import { Traffic, roadLayout, PLAYER_SIZE } from './traffic.js';
 import { FACADES, FACADE_NAMES, getFacadeTexture, chooseFacade } from './facades.js';
 
@@ -400,6 +400,7 @@ export class World {
         const point = pointAlongPath(actor.path, distance);
         actor.mesh.position.set(point.x, this.heightAt(point.x, point.z), point.z);
         actor.mesh.rotation.y = point.heading + (reversed ? Math.PI : 0);
+        animatePedestrian(actor.mesh, actor.phase);
       }
     }
   }
@@ -416,6 +417,7 @@ export class World {
       actor.mesh.position.set(point.x, this.heightAt(point.x, point.z), point.z);
       actor.mesh.rotation.y = point.heading;
       tile.near.add(actor.mesh);
+      actor.mesh.traverse((o) => { if (o.isMesh) tile.disposables.push(o.geometry); }); // pedestrian geometry is per instance
       tile.actors.push(actor);
     };
     const prepared = (paths) => paths.map((p) => dedupe(p)).map((path) => ({ path, length: pathLength(path) })).filter((p) => p.length >= 25);
@@ -450,9 +452,8 @@ export class World {
         k++;
       }
     };
-    const pedestrianColors = [0x314e70, 0x793f38, 0x536846, 0x50435e, 0x9a7046];
     const makePedestrian = (seed) => ({
-      mesh: buildPedestrian(pedestrianColors[Math.floor(hash(seed + 17) * pedestrianColors.length)]),
+      mesh: buildPedestrian(seed),
       speed: 0.8 + hash(seed + 19) * 0.8,
     });
     const walkers = prepared(walkingPaths);
