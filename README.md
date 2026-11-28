@@ -31,7 +31,8 @@ and open <http://localhost:8000>. (ES modules require http, opening `index.html`
 | `R` | put the car back on the nearest road |
 | `P` or the *Change place* button | open the dialog to travel to any place (name, address or `lat, lon`) |
 
-On a smartphone or tablet, on-screen buttons appear (◀ ▶ to steer, ▲ ▼ for gas and brake, TURBO).
+On a smartphone or tablet, drag inside the translucent circle on the left to steer and accelerate or brake.
+Drag elsewhere on the driving view to look around; the camera smoothly returns to the driving view when you drive again.
 
 A place can also be given in the URL: `?lat=48.8584&lon=2.2945`.
 On startup and after changing places, the camera descends from an overhead map view; driving controls become active after landing.
