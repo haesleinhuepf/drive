@@ -102,6 +102,8 @@ function clearTouch() {
 }
 window.addEventListener('keydown', (e) => {
   if (!dialog.classList.contains('hidden')) { if (e.key === 'Escape') closeDialog(); return; }
+  if (e.code === 'KeyM') { e.preventDefault(); if (!e.repeat) toggleMap(); return; }
+  if (mapOpen) return;
   if (e.code === 'KeyP') { e.preventDefault(); openDialog(); return; }
   if (e.code === 'KeyR') { pendingSnap = true; car.speed = car.vx = car.vz = car.spin = 0; return; }
   keys.add(e.code);
@@ -271,16 +273,74 @@ function snapToRoad() {
 // ---------- minimap ----------
 const map = $('map');
 const mapContext = map.getContext('2d');
+let mapOpen = false;
+let mapCenter = { x: 0, z: 0 };
+let mapScale = 220 / 400;
+let mapDrag = null;
+let fullMapTiles = null;
+
+function resizeMap() {
+  map.width = mapOpen ? window.innerWidth : 220;
+  map.height = mapOpen ? window.innerHeight : 220;
+}
+
+function toggleMap() {
+  mapOpen = !mapOpen;
+  keys.clear();
+  mapDrag = null;
+  if (mapOpen) {
+    mapCenter = { x: car.x, z: car.z };
+    mapScale = 220 / 400;
+    fullMapTiles = new Map(world.mapTiles);
+  } else fullMapTiles = null;
+  $('minimap').classList.toggle('fullscreen', mapOpen);
+  document.body.classList.toggle('map-open', mapOpen);
+  resizeMap();
+  drawMap();
+}
+
+map.addEventListener('wheel', (e) => {
+  if (!mapOpen) return;
+  e.preventDefault();
+  const rect = map.getBoundingClientRect();
+  const x = e.clientX - rect.left - map.width / 2;
+  const y = e.clientY - rect.top - map.height / 2;
+  const scale = Math.max(0.05, Math.min(4, mapScale * Math.exp(-e.deltaY * 0.001)));
+  mapCenter.x += x * (1 / mapScale - 1 / scale);
+  mapCenter.z += y * (1 / mapScale - 1 / scale);
+  mapScale = scale;
+  drawMap();
+}, { passive: false });
+map.addEventListener('pointerdown', (e) => {
+  if (!mapOpen || e.button !== 0) return;
+  mapDrag = { x: e.clientX, y: e.clientY };
+  map.setPointerCapture(e.pointerId);
+});
+map.addEventListener('pointermove', (e) => {
+  if (!mapOpen || !mapDrag) return;
+  mapCenter.x -= (e.clientX - mapDrag.x) / mapScale;
+  mapCenter.z -= (e.clientY - mapDrag.y) / mapScale;
+  mapDrag = { x: e.clientX, y: e.clientY };
+  drawMap();
+});
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  map.addEventListener(event, () => { mapDrag = null; });
+}
+
 function drawMap() {
-  const ctx = mapContext, size = map.width, scale = size / 400;
-  const screen = ([x, z]) => [size / 2 + (x - car.x) * scale, size / 2 + (z - car.z) * scale];
-  ctx.clearRect(0, 0, size, size);
+  const ctx = mapContext, width = map.width, height = map.height;
+  const scale = mapOpen ? mapScale : width / 400;
+  const center = mapOpen ? mapCenter : car;
+  const screen = ([x, z]) => [width / 2 + (x - center.x) * scale, height / 2 + (z - center.z) * scale];
+  const inside = (x, y, margin) => mapOpen
+    ? x >= margin && x <= width - margin && y >= margin && y <= height - margin
+    : Math.hypot(x - width / 2, y - height / 2) <= width / 2 - margin;
+  ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = '#dce5d2';
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, width, height);
   const features = new Map();
-  for (const tile of world.tiles.values()) {
-    if (!tile.ready) continue;
-    for (const feature of tile.mapFeatures) features.set(feature.id, feature);
+  for (const tileFeatures of (mapOpen ? fullMapTiles : world.mapTiles).values()) {
+    for (const feature of tileFeatures) features.set(feature.id, feature);
   }
   const drawPath = (pts) => {
     ctx.beginPath();
@@ -305,7 +365,7 @@ function drawMap() {
       const a = screen(pts[i - 1]), b = screen(pts[i]);
       const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (Math.hypot(x - size / 2, y - size / 2) < size / 2 - 15 && length > (labels.get(tags.name)?.length || 0)) {
+      if (inside(x, y, 15) && length > (labels.get(tags.name)?.length || 0)) {
         labels.set(tags.name, { x, y, length });
       }
     }
@@ -315,13 +375,14 @@ function drawMap() {
   ctx.lineWidth = 3;
   ctx.strokeStyle = '#fff';
   ctx.fillStyle = '#333';
-  const occupied = [{ left: size / 2 - 10, right: size / 2 + 10, top: size / 2 - 12, bottom: size / 2 + 12 }];
+  const [carX, carY] = screen([car.x, car.z]);
+  const occupied = [{ left: carX - 10, right: carX + 10, top: carY - 12, bottom: carY + 12 }];
   for (const [name, { x, y }] of [...labels].sort((a, b) => b[1].length - a[1].length)) {
     const halfWidth = ctx.measureText(name).width / 2 + 3;
     for (const offset of [0, -16, 16]) {
       const labelY = y + offset;
       const box = { left: x - halfWidth, right: x + halfWidth, top: labelY - 11, bottom: labelY + 3 };
-      if ([box.left, box.right].some((edge) => Math.hypot(edge - size / 2, labelY - size / 2) > size / 2 - 4)) continue;
+      if (!inside(box.left, box.top, 4) || !inside(box.right, box.bottom, 4)) continue;
       if (occupied.some((b) => box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top)) continue;
       occupied.push(box);
       ctx.strokeText(name, x, labelY); ctx.fillText(name, x, labelY);
@@ -329,7 +390,7 @@ function drawMap() {
     }
   }
   ctx.save();
-  ctx.translate(size / 2, size / 2);
+  ctx.translate(carX, carY);
   ctx.rotate(-car.heading);
   ctx.beginPath();
   ctx.moveTo(0, -8); ctx.lineTo(5, 6); ctx.lineTo(0, 4); ctx.lineTo(-5, 6); ctx.closePath();
@@ -357,6 +418,7 @@ function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  if (mapOpen) { resizeMap(); drawMap(); }
 }
 window.addEventListener('resize', resize);
 resize();
@@ -368,6 +430,11 @@ function frame(now) {
   const frameTime = Math.min(0.25, (now - last) / 1000);
   const dt = Math.min(0.05, frameTime);
   last = now;
+  if (mapOpen) {
+    if (now - lastMap >= 250) { drawMap(); lastMap = now; }
+    requestAnimationFrame(frame);
+    return;
+  }
   if (pendingSnap) snapToRoad();
   if (arrival) {
     car.y = world.heightAt(car.x, car.z);

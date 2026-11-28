@@ -30,6 +30,7 @@ and open <http://localhost:8000>. (ES modules require http, opening `index.html`
 | `SPACE` | handbrake |
 | `R` | put the car back on the nearest road |
 | `P` or the *Change place* button | open the dialog to travel to any place (name, address or `lat, lon`) |
+| `M` | open or close the full-screen map |
 
 On a smartphone or tablet, drag inside the translucent circle on the left to steer and accelerate or brake.
 Drag elsewhere on the driving view to look around; the camera smoothly returns to the driving view when you drive again.
@@ -66,6 +67,8 @@ On startup and after changing places, the camera descends from an overhead map v
 Use **Download map tile** to save the OpenStreetMap data for the tile the car is currently in. Put the downloaded JSON file in a `mapdata/` folder beside `index.html`; tiles in this folder are loaded before requesting data from Overpass.
 
 The circular minimap is north-up and follows the car. Its indicator shows the current tile's source: green for `mapdata/`, red for OpenStreetMap via Overpass, and orange after downloading that tile during the current session. Gray means the tile is not yet loaded. The location label shows the nearest street and the current latitude and longitude.
+
+The full-screen map shows the tiles loaded so far without requesting more data. Drag to pan and use the mouse wheel to zoom; driving is paused until you press `M` again. Requests already in progress may finish while the map is open.
 
 ## Credits
 
