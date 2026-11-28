@@ -45,6 +45,10 @@ On startup and after changing places, the camera descends from an overhead map v
 * Building heights come from OSM tags (`height`, `building:levels`), colours from `building:colour` where available.
 * Buildings are solid – the car collides with them.
 
+## Map tile cache
+
+Use **Download map tile** to save the OpenStreetMap data for the tile the car is currently in. Put the downloaded JSON file in a `mapdata/` folder beside `index.html`; tiles in this folder are loaded before requesting data from Overpass.
+
 ## Credits
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, geocoding by Nominatim,

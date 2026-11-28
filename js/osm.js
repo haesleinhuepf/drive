@@ -5,7 +5,23 @@ const ENDPOINTS = [
   'https://overpass.private.coffee/api/interpreter',
 ];
 
+export function tileFilename(south, west, north, east) {
+  const lat = ((south + north) / 2).toFixed(5);
+  const lon = ((west + east) / 2).toFixed(5);
+  return `mapdata/${lat}_${lon}.json`;
+}
+
 export async function fetchOsm(south, west, north, east, signal) {
+  try {
+    const cached = await fetch(tileFilename(south, west, north, east), { signal });
+    if (cached.ok) {
+      const json = await cached.json();
+      if (Array.isArray(json.elements)) return json.elements;
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+  }
+
   const bb = `${south},${west},${north},${east}`;
   const query = `[out:json][timeout:30];(
     way["highway"]["highway"!~"^(steps|proposed|construction|corridor|elevator)$"]["tunnel"!="yes"](${bb});

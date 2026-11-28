@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { fetchOsm } from './osm.js';
+import { fetchOsm, tileFilename } from './osm.js';
 import { Terrain } from './terrain.js';
 
 export const TILE = 600;
@@ -337,11 +337,13 @@ export class World {
     try {
       const a = this.proj.toGeo(tile.i * TILE, (tile.j + 1) * TILE);
       const b = this.proj.toGeo((tile.i + 1) * TILE, tile.j * TILE);
+      tile.filename = tileFilename(a.lat, a.lon, b.lat, b.lon);
       const [, elements] = await Promise.all([
         this.terrain.ensure(a.lat, a.lon, b.lat, b.lon).catch(() => {}),
         fetchOsm(a.lat, a.lon, b.lat, b.lon, tile.abort.signal),
       ]);
       this.build(tile, elements);
+      tile.elements = elements;
       tile.ready = true;
       this.errors = 0;
     } catch (e) {
