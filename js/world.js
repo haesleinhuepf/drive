@@ -8,10 +8,9 @@ import { TREES, getTreeModel, chooseTree, leafColor, piece, mergePieces } from '
 
 export const TILE = 600;
 const NEAR_DIST = 380; // tiles closer than this get the detailed (near) representation
-const CAR_DENSITY = 2.5; // multiplier on the base traffic density (spacing divided, per-tile cap multiplied)
+const CAR_DENSITY = 2.5; // multiplier on the base traffic density (divides the spacing between cars)
 const PEDESTRIAN_DENSITY = 10 / 1.5;
 const SEED_RADIUS = 250; // extra actors around the start point after game start / changing places
-const SEED_CARS = 4; // per tile overlapping the seed circle
 const SEED_PEDESTRIANS = 6;
 
 const ROADS = { // default carriageway widths
@@ -914,9 +913,8 @@ export class World {
     });
     const walkers = prepared(walkingPaths);
     const s = this.seedPoint;
-    const own = (x, z) => Math.floor(x / TILE) === tile.i && Math.floor(z / TILE) === tile.j;
-    this.traffic.spawnTile(vehicleWays, tileSeed, (320 - urban * 220) / CAR_DENSITY, 36 * CAR_DENSITY, own,
-      s && { x: s.x, z: s.z, r: SEED_RADIUS, n: SEED_CARS });
+    // cars themselves are spawned and removed around the player by Traffic.populate()
+    this.traffic.setSpacing(vehicleWays, (320 - urban * 220) / CAR_DENSITY);
     spawn(walkers, (420 - urban * 300) / PEDESTRIAN_DENSITY, 24 * PEDESTRIAN_DENSITY, makePedestrian);
     // seed traffic around the start point so the first view is not empty
     if (s) {

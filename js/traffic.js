@@ -7,7 +7,15 @@ const TRIM = 6; // lane paths are left this far before / joined this far after a
 const CELL = 40; // spatial grid for the car-following lookup
 const VIEW_DIST = 520; // cars further away from the player are not drawn
 const MAX_LANE_WIDTH = 3.75;
-const MAX_CARS = 150; // cars kept in memory; the ones farthest from the player are dropped
+const MAX_CARS = 150; // upper limit of cars in the game
+const DESPAWN_DIST = 200; // cars farther than this from the player are removed
+const SPAWN_MAX_DIST = 190; // new cars appear within this distance of the player ...
+const SPAWN_MIN_DIST = 100; // ... but never closer than this
+const SPAWN_CELL = 50; // size of the areas whose car count is compared to their road length
+const SAMPLE_STEP = 10; // candidate spawn points along a way
+const DEFAULT_SPACING = 80; // metres between cars on a way, unless setSpacing() said otherwise
+const SPAWN_PER_PASS = 12; // limits the work of one populate() call
+const POPULATE_INTERVAL = 0.25; // seconds between populate() calls
 export const PLAYER_SIZE = { hw: 0.9, hl: 2.1, mass: 1300 };
 
 // Driving direction(s), lane counts and rendered width of a road.
@@ -286,58 +294,88 @@ export class Traffic {
     return [dir, Math.floor(hash(seed + 7) * way.lanes(dir))];
   }
 
-  // Spawns cars of a freshly built tile. `own(x, z)` tells whether a point is inside the tile.
-  spawnTile(ways, tileSeed, spacing, limit, own, seedArea) {
-    ways = ways.filter((w) => w && w.length >= 25);
-    let count = 0;
-    const add = (car) => { this.group.add(car.mesh); this.cars.push(car); this.updateMesh(car, null); };
-    for (let i = 0; i < ways.length && count < limit; i++) {
-      const way = ways[i], seed = tileSeed ^ i * 83492791;
-      const gap = spacing * (0.8 + hash(seed) * 0.4);
-      for (let d = hash(seed + 1) * gap; d < way.length && count < limit; d += gap) {
-        const s = seed + count * 31, car = this.makeCar(s), [dir, k] = this.spot(way, s);
-        if (!this.place(car, way, dir, k, d / way.length, (p) => own(p.x, p.z))) continue;
-        add(car);
-        count++;
+  // Car density of a tile's ways: mean distance between cars along a way.
+  setSpacing(ways, spacing) {
+    for (const way of ways) if (way) way.spacing = spacing;
+  }
+
+  // Points every SAMPLE_STEP metres along a way (distance d from its first vertex), computed once.
+  samples(way) {
+    if (way.samples) return way.samples;
+    const out = [], { pts } = way;
+    let d = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, az] = pts[i - 1], dx = pts[i][0] - ax, dz = pts[i][1] - az, l = Math.hypot(dx, dz);
+      for (let u = out.length * SAMPLE_STEP + SAMPLE_STEP / 2 - d; u < l; u += SAMPLE_STEP) {
+        out.push({ x: ax + (dx * u) / l, z: az + (dz * u) / l, d: d + u });
+      }
+      d += l;
+    }
+    const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+    way.bbox = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
+    return (way.samples = out);
+  }
+
+  // Removes cars farther than DESPAWN_DIST from the player and spawns new ones in nearby
+  // areas that have fewer cars than their roads call for.
+  populate(player) {
+    const { x: px, z: pz } = player, cars = this.cars;
+    for (let i = cars.length - 1; i >= 0; i--) {
+      if (Math.hypot(cars[i].x - px, cars[i].z - pz) <= DESPAWN_DIST) continue;
+      cars[i].mesh.removeFromParent();
+      cars[i] = cars[cars.length - 1];
+      cars.pop();
+    }
+
+    // cars and road length (in units of the way's car spacing) per spawn cell
+    const cellKey = (x, z) => Math.floor(x / SPAWN_CELL) * 100003 + Math.floor(z / SPAWN_CELL);
+    const cells = new Map();
+    const cell = (k) => {
+      let c = cells.get(k);
+      if (!c) cells.set(k, (c = { key: k, cars: 0, target: 0, spots: [] }));
+      return c;
+    };
+    for (const car of cars) cell(cellKey(car.x, car.z)).cars++;
+    const r = SPAWN_MAX_DIST;
+    for (const way of this.ways.values()) {
+      if (way.length < 25) continue;
+      const samples = this.samples(way), [x0, z0, x1, z1] = way.bbox;
+      if (x0 > px + r || x1 < px - r || z0 > pz + r || z1 < pz - r) continue;
+      const share = SAMPLE_STEP / (way.spacing || DEFAULT_SPACING);
+      for (const p of samples) {
+        const dist = Math.hypot(p.x - px, p.z - pz);
+        if (dist > r) continue;
+        const c = cell(cellKey(p.x, p.z));
+        c.target += share;
+        if (dist >= SPAWN_MIN_DIST && p.d > TRIM && p.d < way.length - TRIM) c.spots.push({ way, d: p.d });
       }
     }
-    // extra cars around the start point so the first view is not empty
-    if (seedArea) this.seedCars(ways, tileSeed, own, seedArea, add);
-    this.trimCars();
-  }
 
-  // Keeps at most MAX_CARS cars in memory by dropping the ones farthest from the player.
-  trimCars() {
-    if (this.cars.length <= MAX_CARS) return;
-    const { x, z } = this.player, dist = (c) => (c.x - x) ** 2 + (c.z - z) ** 2;
-    this.cars.sort((a, b) => dist(a) - dist(b));
-    for (const car of this.cars.splice(MAX_CARS)) car.mesh.removeFromParent();
-  }
-
-  seedCars(ways, tileSeed, own, seedArea, add) {
-    const total = ways.reduce((s, w) => s + w.length, 0);
-    for (let k = 0, tries = 0; total && k < seedArea.n && tries < seedArea.n * 60; tries++) {
-      const seed = tileSeed ^ (303 + tries) * 2654435761;
-      let r = hash(seed + 3) * total, idx = 0;
-      while (idx < ways.length - 1 && r > ways[idx].length) r -= ways[idx++].length;
-      const way = ways[idx], car = this.makeCar(seed), [dir, lane] = this.spot(way, seed);
-      const ok = this.place(car, way, dir, lane, Math.min(1, r / way.length), (p) => own(p.x, p.z) && Math.hypot(p.x - seedArea.x, p.z - seedArea.z) <= seedArea.r);
-      if (!ok) continue;
-      add(car);
-      k++;
+    // cars drift between cells, so the total within the spawn circle is limited as well
+    let total = 0, inside = 0;
+    for (const c of cells.values()) total += c.target;
+    for (const car of cars) if (Math.hypot(car.x - px, car.z - pz) <= r) inside++;
+    let budget = Math.min(SPAWN_PER_PASS, Math.round(total) - inside, MAX_CARS - cars.length);
+    for (const c of [...cells.values()].sort(() => Math.random() - 0.5)) {
+      if (budget <= 0) break;
+      // fractional targets are rounded up or down per cell (fixed), so sparse roads still get the occasional car
+      const want = Math.floor(c.target + hash(c.key)) - c.cars;
+      for (let n = 0, tries = 0; n < want && tries < want * 4 && c.spots.length && budget > 0; tries++) {
+        const { way, d } = c.spots[Math.floor(Math.random() * c.spots.length)];
+        const seed = (Math.random() * 0x7fffffff) | 0, car = this.makeCar(seed), [dir, k] = this.spot(way, seed);
+        const t = dir > 0 ? d / way.length : 1 - d / way.length;
+        const free = (p) => {
+          const dist = Math.hypot(p.x - px, p.z - pz);
+          return dist >= SPAWN_MIN_DIST && dist <= r && !cars.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < o.hl + car.hl + 4);
+        };
+        if (!this.place(car, way, dir, k, t, free)) continue;
+        this.group.add(car.mesh);
+        cars.push(car);
+        this.updateMesh(car, null);
+        n++;
+        budget--;
+      }
     }
-  }
-
-  // Moves a car that ran into a one-way dead end to a random lane out of the player's sight.
-  respawn(car) {
-    const ways = [...this.ways.values()].filter((w) => w.length >= 25);
-    for (let tries = 0; ways.length && tries < 20; tries++) {
-      const way = ways[Math.floor(Math.random() * ways.length)];
-      const dirs = [1, -1].filter((d) => way.lanes(d) > 0), dir = dirs[Math.floor(Math.random() * dirs.length)];
-      const far = (p) => Math.hypot(p.x - this.player.x, p.z - this.player.z) > 300;
-      if (this.place(car, way, dir, Math.floor(Math.random() * way.lanes(dir)), Math.random(), far)) return true;
-    }
-    return false;
   }
 
   pose(car) { return car.turn ? sample(car.turn.path, car.turn.t) : sample(car.path, car.s); }
@@ -358,7 +396,7 @@ export class Traffic {
         dist -= Math.max(0, left);
         car.s = Math.max(car.s, car.sEnd);
         if (!this.valid(car.next)) car.next = this.chooseNext(car);
-        if (!car.next) return this.respawn(car);
+        if (!car.next) return false; // one-way dead end: the car goes, populate() replaces it
         const from = sample(car.path, car.s), to = sample(car.next.path, car.next.sStart);
         car.turn = { path: curve(from, to), t: 0, limit: car.next.limit };
       }
@@ -370,6 +408,8 @@ export class Traffic {
 
   update(dt, player, heightAt) {
     this.player = player;
+    this.populateTimer = (this.populateTimer || 0) - dt;
+    if (this.populateTimer <= 0) { this.populateTimer = POPULATE_INTERVAL; this.populate(player); }
     const cars = this.cars;
     for (let i = cars.length - 1; i >= 0; i--) {
       const car = cars[i];
