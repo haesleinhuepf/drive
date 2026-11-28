@@ -72,7 +72,7 @@ const turn = { left: 0, right: 0, idle: 0 }; // accumulated heading change of th
 const downloadedTiles = new Set();
 let pendingSnap = true;
 let arrival = { wait: 0, elapsed: 0 };
-const stuck = { x: 0, z: 0, time: 0, recovered: false };
+const stuck = { x: 0, z: 0, time: 0 };
 
 function placeCar(x, z, heading) {
   car.x = x; car.z = z; car.heading = heading; car.speed = 0; car.steer = 0; car.pitch = 0;
@@ -193,14 +193,14 @@ touchPad.addEventListener('contextmenu', (e) => e.preventDefault());
 // ---------- simulation ----------
 const WHEELBASE = 2.6;
 function resetStuck() {
-  stuck.x = car.x; stuck.z = car.z; stuck.time = 0; stuck.recovered = false;
+  stuck.x = car.x; stuck.z = car.z; stuck.time = 0;
 }
 
 function recoverStuck(throttle) {
   const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
   const back = -Math.sign(throttle);
   const directions = [[fx * back, fz * back], [-fz, fx], [fz, -fx], [-fx * back, -fz * back]];
-  for (const distance of [5, 10, 15]) {
+  for (const distance of [5, 10, 15, 25, 50]) {
     for (const [dx, dz] of directions) {
       const x = car.x + dx * distance, z = car.z + dz * distance;
       if (!world.isTileReady(x, z) ||
@@ -211,7 +211,6 @@ function recoverStuck(throttle) {
       car.x = x; car.z = z;
       car.speed = car.vx = car.vz = car.spin = car.steer = 0;
       resetStuck();
-      stuck.recovered = true;
       return;
     }
   }
@@ -263,7 +262,7 @@ function simulate(dt) {
   }
   world.collideTraffic(car);
   if (Math.abs(throttle) <= 0.1 || keys.has('Space') || Math.hypot(car.x - stuck.x, car.z - stuck.z) >= 1) resetStuck();
-  else if (!stuck.recovered && (stuck.time += dt) >= 4) recoverStuck(throttle);
+  else if ((stuck.time += dt) >= 4) { recoverStuck(throttle); stuck.time = 0; }
   const hf = world.heightAt(car.x + fx * 2.1, car.z + fz * 2.1), hb = world.heightAt(car.x - fx * 2.1, car.z - fz * 2.1);
   car.y = (hf + hb) / 2;
   car.pitch += (Math.atan2(hf - hb, 4.2) - car.pitch) * Math.min(1, dt * 10);
