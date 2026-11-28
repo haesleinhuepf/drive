@@ -261,7 +261,19 @@ function drawMap() {
   ctx.lineWidth = 3;
   ctx.strokeStyle = '#fff';
   ctx.fillStyle = '#333';
-  for (const [name, { x, y }] of labels) { ctx.strokeText(name, x, y); ctx.fillText(name, x, y); }
+  const occupied = [{ left: size / 2 - 10, right: size / 2 + 10, top: size / 2 - 12, bottom: size / 2 + 12 }];
+  for (const [name, { x, y }] of [...labels].sort((a, b) => b[1].length - a[1].length)) {
+    const halfWidth = ctx.measureText(name).width / 2 + 3;
+    for (const offset of [0, -16, 16]) {
+      const labelY = y + offset;
+      const box = { left: x - halfWidth, right: x + halfWidth, top: labelY - 11, bottom: labelY + 3 };
+      if ([box.left, box.right].some((edge) => Math.hypot(edge - size / 2, labelY - size / 2) > size / 2 - 4)) continue;
+      if (occupied.some((b) => box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top)) continue;
+      occupied.push(box);
+      ctx.strokeText(name, x, labelY); ctx.fillText(name, x, labelY);
+      break;
+    }
+  }
   ctx.save();
   ctx.translate(size / 2, size / 2);
   ctx.rotate(-car.heading);
