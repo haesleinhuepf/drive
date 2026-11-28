@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Projection, geocode } from './geo.js';
-import { World, getGroundTexture, TILE } from './world.js';
+import { World, TILE } from './world.js';
 import { buildVehicle } from './actors.js';
 import { countCachedTiles, exportCachedTilesZip } from './tilecache.js';
 
@@ -48,17 +48,6 @@ sc.left = sc.bottom = -110; sc.right = sc.top = 110; sc.near = 1; sc.far = 500;
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.3;
 scene.add(sun, sun.target);
-
-// ground
-const groundTex = getGroundTexture().clone();
-groundTex.needsUpdate = true;
-groundTex.repeat.set(1000, 1000);
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(8000, 8000).rotateX(-Math.PI / 2),
-  new THREE.MeshStandardMaterial({ color: 0xa3b08a, map: groundTex, roughness: 1 })
-);
-ground.receiveShadow = true;
-scene.add(ground);
 
 // ---------- car ----------
 // Same model as the traffic cars, but with its own switchable brake lights and blinkers.
@@ -205,7 +194,8 @@ for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   });
 }
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.pointerType !== 'touch' || viewTouch.pointer !== null) return;
+  if (viewTouch.pointer !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  e.preventDefault();
   viewTouch.pointer = e.pointerId; viewTouch.x = e.clientX; viewTouch.y = e.clientY;
   canvas.setPointerCapture(e.pointerId);
 });
@@ -292,7 +282,7 @@ function simulate(dt) {
   }
   world.collideTraffic(car);
   if (Math.abs(throttle) <= 0.1 || keys.has('Space') || Math.hypot(car.x - stuck.x, car.z - stuck.z) >= 1) resetStuck();
-  else if ((stuck.time += dt) >= 4) { recoverStuck(throttle); stuck.time = 0; }
+  else if ((stuck.time += dt) >= 1) { recoverStuck(throttle); stuck.time = 0; }
   const hf = world.heightAt(car.x + fx * 2.1, car.z + fz * 2.1), hb = world.heightAt(car.x - fx * 2.1, car.z - fz * 2.1);
   car.y = (hf + hb) / 2;
   car.pitch += (Math.atan2(hf - hb, 4.2) - car.pitch) * Math.min(1, dt * 10);
@@ -580,7 +570,6 @@ function frame(now) {
   camera.updateProjectionMatrix();
 
   sky.position.copy(camera.position);
-  ground.position.set(Math.round(car.x / 8) * 8, car.y - 3, Math.round(car.z / 8) * 8);
   const snap = 4;
   sun.target.position.set(Math.round(car.x / snap) * snap, car.y, Math.round(car.z / snap) * snap);
   sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 220);

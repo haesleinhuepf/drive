@@ -8,8 +8,8 @@ import { TREES, getTreeModel, chooseTree, leafColor, piece, mergePieces } from '
 
 export const TILE = 600;
 const NEAR_DIST = 380; // tiles closer than this get the detailed (near) representation
-const CAR_DENSITY = 5; // multiplier on the base traffic density (spacing divided, per-tile cap multiplied)
-const PEDESTRIAN_DENSITY = 10;
+const CAR_DENSITY = 2.5; // multiplier on the base traffic density (spacing divided, per-tile cap multiplied)
+const PEDESTRIAN_DENSITY = 10 / 1.5;
 const SEED_RADIUS = 250; // extra actors around the start point after game start / changing places
 const SEED_CARS = 4; // per tile overlapping the seed circle
 const SEED_PEDESTRIANS = 6;

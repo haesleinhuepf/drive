@@ -7,6 +7,7 @@ const TRIM = 6; // lane paths are left this far before / joined this far after a
 const CELL = 40; // spatial grid for the car-following lookup
 const VIEW_DIST = 520; // cars further away from the player are not drawn
 const MAX_LANE_WIDTH = 3.75;
+const MAX_CARS = 150; // cars kept in memory; the ones farthest from the player are dropped
 export const PLAYER_SIZE = { hw: 0.9, hl: 2.1, mass: 1300 };
 
 // Driving direction(s), lane counts and rendered width of a road.
@@ -301,7 +302,19 @@ export class Traffic {
       }
     }
     // extra cars around the start point so the first view is not empty
-    if (!seedArea) return;
+    if (seedArea) this.seedCars(ways, tileSeed, own, seedArea, add);
+    this.trimCars();
+  }
+
+  // Keeps at most MAX_CARS cars in memory by dropping the ones farthest from the player.
+  trimCars() {
+    if (this.cars.length <= MAX_CARS) return;
+    const { x, z } = this.player, dist = (c) => (c.x - x) ** 2 + (c.z - z) ** 2;
+    this.cars.sort((a, b) => dist(a) - dist(b));
+    for (const car of this.cars.splice(MAX_CARS)) car.mesh.removeFromParent();
+  }
+
+  seedCars(ways, tileSeed, own, seedArea, add) {
     const total = ways.reduce((s, w) => s + w.length, 0);
     for (let k = 0, tries = 0; total && k < seedArea.n && tries < seedArea.n * 60; tries++) {
       const seed = tileSeed ^ (303 + tries) * 2654435761;
