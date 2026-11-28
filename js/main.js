@@ -72,10 +72,12 @@ const turn = { left: 0, right: 0, idle: 0 }; // accumulated heading change of th
 const downloadedTiles = new Set();
 let pendingSnap = true;
 let arrival = { wait: 0, elapsed: 0 };
+const stuck = { x: 0, z: 0, time: 0, recovered: false };
 
 function placeCar(x, z, heading) {
   car.x = x; car.z = z; car.heading = heading; car.speed = 0; car.steer = 0; car.pitch = 0;
   car.vx = car.vz = car.spin = 0;
+  resetStuck();
 }
 
 function goTo(place) {
@@ -190,6 +192,31 @@ touchPad.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---------- simulation ----------
 const WHEELBASE = 2.6;
+function resetStuck() {
+  stuck.x = car.x; stuck.z = car.z; stuck.time = 0; stuck.recovered = false;
+}
+
+function recoverStuck(throttle) {
+  const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
+  const back = -Math.sign(throttle);
+  const directions = [[fx * back, fz * back], [-fz, fx], [fz, -fx], [-fx * back, -fz * back]];
+  for (const distance of [5, 10, 15]) {
+    for (const [dx, dz] of directions) {
+      const x = car.x + dx * distance, z = car.z + dz * distance;
+      if (!world.isTileReady(x, z) ||
+          world.hitsBuilding(x, z) || world.hitsBuilding(x + fx * 2.1, z + fz * 2.1) ||
+          world.hitsBuilding(x - fx * 2.1, z - fz * 2.1) ||
+          world.hitsObstacle(x, z, car.heading, 1) || world.hitsObstacle(x, z, car.heading, -1) ||
+          world.traffic.cars.some((other) => Math.hypot(other.x - x, other.z - z) < other.hl + 2.3)) continue;
+      car.x = x; car.z = z;
+      car.speed = car.vx = car.vz = car.spin = car.steer = 0;
+      resetStuck();
+      stuck.recovered = true;
+      return;
+    }
+  }
+}
+
 function simulate(dt) {
   const turbo = keys.has('ShiftLeft') || keys.has('ShiftRight');
   const fwd = keys.has('KeyW') || keys.has('ArrowUp');
@@ -200,9 +227,10 @@ function simulate(dt) {
   const steering = THREE.MathUtils.clamp((left ? 1 : 0) - (right ? 1 : 0) - (Math.abs(touch.x) > 0.1 ? touch.x : 0), -1, 1);
   const maxSpeed = turbo ? 110 : 28;
   const accel = turbo ? 70 : 12;
+  const traction = world.isOnRoad(car.x, car.z) ? 1 : 0.4;
 
-  if (throttle > 0) car.speed += (car.speed < 0 ? 30 : accel) * throttle * dt;
-  else if (throttle < 0) car.speed += (car.speed > 0 ? 25 : 8) * throttle * dt;
+  if (throttle > 0) car.speed += (car.speed < 0 ? 30 : accel * traction) * throttle * dt;
+  else if (throttle < 0) car.speed += (car.speed > 0 ? 25 : 8 * traction) * throttle * dt;
   else car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), (2 + Math.abs(car.speed) * 0.05) * dt);
   if (keys.has('Space')) car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), 30 * dt);
   car.braking = keys.has('Space') || (back && car.speed > 0.3) || (fwd && car.speed < -0.3);
@@ -234,6 +262,8 @@ function simulate(dt) {
     car.vx *= k; car.vz *= k;
   }
   world.collideTraffic(car);
+  if (Math.abs(throttle) <= 0.1 || keys.has('Space') || Math.hypot(car.x - stuck.x, car.z - stuck.z) >= 1) resetStuck();
+  else if (!stuck.recovered && (stuck.time += dt) >= 4) recoverStuck(throttle);
   const hf = world.heightAt(car.x + fx * 2.1, car.z + fz * 2.1), hb = world.heightAt(car.x - fx * 2.1, car.z - fz * 2.1);
   car.y = (hf + hb) / 2;
   car.pitch += (Math.atan2(hf - hb, 4.2) - car.pitch) * Math.min(1, dt * 10);
@@ -268,6 +298,7 @@ function snapToRoad() {
   const l = Math.hypot(r.dx, r.dz) || 1;
   car.x = r.x; car.z = r.z; car.speed = 0;
   car.heading = Math.atan2(-r.dx / l, -r.dz / l);
+  resetStuck();
 }
 
 // ---------- minimap ----------

@@ -943,6 +943,21 @@ export class World {
   // Player vs. traffic collision (see Traffic.collidePlayer).
   collideTraffic(car) { return this.traffic.collidePlayer(car); }
 
+  isOnRoad(x, z) {
+    for (const tile of this.tiles.values()) {
+      for (const s of tile.roadSegs) {
+        const r = s[4] / 2;
+        if (x < Math.min(s[0], s[2]) - r || x > Math.max(s[0], s[2]) + r ||
+            z < Math.min(s[1], s[3]) - r || z > Math.max(s[1], s[3]) + r) continue;
+        const dx = s[2] - s[0], dz = s[3] - s[1];
+        const l2 = dx * dx + dz * dz;
+        const k = l2 ? Math.max(0, Math.min(1, ((x - s[0]) * dx + (z - s[1]) * dz) / l2)) : 0;
+        if (Math.hypot(x - s[0] - dx * k, z - s[1] - dz * k) <= r) return true;
+      }
+    }
+    return false;
+  }
+
   nearestRoad(x, z, radius = 300) {
     let best = null, bd = radius;
     for (const t of this.tiles.values()) {
