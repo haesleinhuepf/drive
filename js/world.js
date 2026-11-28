@@ -97,6 +97,96 @@ function densify(pts, step) {
   return out;
 }
 
+function pathLength(pts) {
+  let length = 0;
+  for (let i = 1; i < pts.length; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  return length;
+}
+
+function pointAlongPath(pts, distance) {
+  for (let i = 1; i < pts.length; i++) {
+    const dx = pts[i][0] - pts[i - 1][0], dz = pts[i][1] - pts[i - 1][1];
+    const length = Math.hypot(dx, dz);
+    if (distance <= length || i === pts.length - 1) {
+      const t = length ? Math.min(1, distance / length) : 0;
+      return { x: pts[i - 1][0] + dx * t, z: pts[i - 1][1] + dz * t, heading: Math.atan2(-dx, -dz) };
+    }
+    distance -= length;
+  }
+  return { x: pts[0][0], z: pts[0][1], heading: 0 };
+}
+
+function offsetPath(pts, offset) {
+  pts = dedupe(pts);
+  return pts.map((p, i) => {
+    const before = pts[Math.max(0, i - 1)], after = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = after[0] - before[0], dz = after[1] - before[1], length = Math.hypot(dx, dz) || 1;
+    return [p[0] - dz / length * offset, p[1] + dx / length * offset];
+  });
+}
+
+const actorMaterials = new Map();
+const actorGeometries = {
+  box: new THREE.BoxGeometry(1, 1, 1),
+  wheel: new THREE.CylinderGeometry(0.5, 0.5, 0.25, 10).rotateZ(Math.PI / 2),
+  head: new THREE.SphereGeometry(0.5, 8, 6),
+};
+function actorMaterial(color, roughness = 0.7) {
+  const key = `${color}:${roughness}`;
+  if (!actorMaterials.has(key)) actorMaterials.set(key, new THREE.MeshStandardMaterial({ color, roughness }));
+  return actorMaterials.get(key);
+}
+
+function addActorPart(group, geometry, material, position, scale) {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(...position);
+  mesh.scale.set(...scale);
+  group.add(mesh);
+  return mesh;
+}
+
+function buildVehicle(type, color) {
+  const group = new THREE.Group();
+  const body = actorMaterial(color, 0.38), glass = actorMaterial(0x263b4a, 0.18), dark = actorMaterial(0x17191b);
+  const sizes = {
+    car: [1.8, 0.7, 4.2],
+    taxi: [1.8, 0.7, 4.2],
+    truck: [2.4, 1.5, 8],
+    singleCoach: [2.5, 2.8, 10],
+    doubleCoach: [2.5, 4.2, 12],
+  };
+  const [width, height, length] = sizes[type];
+  addActorPart(group, actorGeometries.box, body, [0, height / 2 + 0.12, 0], [width, height, length]);
+  if (type === 'car' || type === 'taxi') {
+    addActorPart(group, actorGeometries.box, glass, [0, height + 0.45, 0.25], [width * 0.82, 0.7, length * 0.48]);
+  } else if (type === 'truck') {
+    addActorPart(group, actorGeometries.box, glass, [0, height + 0.35, -length * 0.31], [width * 0.82, 0.7, length * 0.28]);
+  } else {
+    const decks = type === 'doubleCoach' ? [0.35, 1.75] : [0.8];
+    for (const y of decks) {
+      for (const side of [-1, 1]) addActorPart(group, actorGeometries.box, glass, [side * (width / 2 + 0.01), y, 0.15], [0.035, 0.55, length * 0.66]);
+    }
+    addActorPart(group, actorGeometries.box, glass, [0, height - 0.35, -length / 2 - 0.01], [width * 0.72, 0.55, 0.035]);
+  }
+  if (type === 'taxi') addActorPart(group, actorGeometries.box, actorMaterial(0xffe142), [0, height + 0.82, 0.1], [0.42, 0.18, 0.55]);
+  const radius = type === 'car' || type === 'taxi' ? 0.34 : 0.48;
+  for (const x of [-width * 0.52, width * 0.52]) {
+    for (const z of [-length * 0.34, length * 0.34]) {
+      addActorPart(group, actorGeometries.wheel, dark, [x, radius, z], [radius * 2, 1, radius * 2]);
+    }
+  }
+  return group;
+}
+
+function buildPedestrian(color) {
+  const group = new THREE.Group(), clothes = actorMaterial(color), skin = actorMaterial(0xd0a47d);
+  addActorPart(group, actorGeometries.box, clothes, [0, 0.95, 0], [0.42, 0.75, 0.28]);
+  addActorPart(group, actorGeometries.head, skin, [0, 1.55, 0], [0.28, 0.32, 0.28]);
+  addActorPart(group, actorGeometries.box, actorMaterial(0x30343a), [-0.12, 0.4, 0], [0.13, 0.65, 0.16]);
+  addActorPart(group, actorGeometries.box, actorMaterial(0x30343a), [0.12, 0.4, 0], [0.13, 0.65, 0.16]);
+  return group;
+}
+
 // Ribbon along a polyline with mitered joints, draped over the terrain.
 function addRibbon(mb, pts, width, y, color) {
   pts = densify(dedupe(pts), 8);
@@ -253,6 +343,7 @@ class Tile {
     this.buildings = []; // { poly, bbox }
     this.roadSegs = []; // [x0,z0,x1,z1]
     this.mapFeatures = [];
+    this.actors = [];
     this.ready = false;
     this.abort = new AbortController();
     this.disposables = [];
@@ -329,8 +420,64 @@ export class World {
       t.near.visible = near;
       t.far.visible = !near;
     }
+    this.updateActors(dt);
     const loading = this.active + this.queue.length;
     this.onStatus(loading ? `Loading map data… (${loading})` : this.errors ? 'Some map data failed to load (retrying while you drive)' : '');
+  }
+
+  updateActors(dt) {
+    for (const tile of this.tiles.values()) {
+      for (const actor of tile.actors) {
+        actor.phase = (actor.phase + actor.speed * dt) % (actor.length * 2);
+        const reversed = actor.phase > actor.length;
+        const distance = reversed ? actor.length * 2 - actor.phase : actor.phase;
+        const point = pointAlongPath(actor.path, distance);
+        actor.mesh.position.set(point.x, this.heightAt(point.x, point.z), point.z);
+        actor.mesh.rotation.y = point.heading + (reversed ? Math.PI : 0);
+      }
+    }
+  }
+
+  addActors(tile, vehiclePaths, walkingPaths) {
+    const urban = Math.min(1, tile.buildings.length / 45);
+    const spawn = (paths, spacing, limit, makeActor) => {
+      let count = 0;
+      for (let i = 0; i < paths.length && count < limit; i++) {
+        const path = dedupe(paths[i]);
+        const length = pathLength(path);
+        if (length < 25) continue;
+        const seed = tile.i * 73856093 ^ tile.j * 19349663 ^ i * 83492791;
+        const gap = spacing * (0.8 + hash(seed) * 0.4);
+        for (let d = hash(seed + 1) * gap; d < length && count < limit; d += gap) {
+          const point = pointAlongPath(path, d);
+          if (Math.floor(point.x / TILE) !== tile.i || Math.floor(point.z / TILE) !== tile.j) continue;
+          const actor = makeActor(seed + count);
+          actor.path = path;
+          actor.length = length;
+          actor.phase = d;
+          actor.mesh.position.set(point.x, this.heightAt(point.x, point.z), point.z);
+          actor.mesh.rotation.y = point.heading;
+          tile.near.add(actor.mesh);
+          tile.actors.push(actor);
+          count++;
+        }
+      }
+    };
+    const carSpacing = 320 - urban * 220;
+    spawn(vehiclePaths, carSpacing, 36, (seed) => {
+      const choice = hash(seed + 9);
+      let type = 'car', color = [0x435d70, 0x77716a, 0x52654d, 0x9b3d34, 0xd4d0c8][Math.floor(hash(seed + 11) * 5)];
+      if (choice >= 0.99) { type = 'taxi'; color = 0xffd72e; }
+      else if (choice >= 0.95) { type = 'doubleCoach'; color = hash(seed + 13) < 0.5 ? 0x1767b1 : 0xb52832; }
+      else if (choice >= 0.89) { type = 'singleCoach'; color = 0xf0c72f; }
+      else if (choice >= 0.78) { type = 'truck'; color = 0xbab9b1; }
+      return { mesh: buildVehicle(type, color), speed: (type === 'truck' || type.includes('Coach') ? 7 : 9) + hash(seed + 15) * 7 };
+    });
+    const pedestrianColors = [0x314e70, 0x793f38, 0x536846, 0x50435e, 0x9a7046];
+    spawn(walkingPaths, 420 - urban * 300, 24, (seed) => ({
+      mesh: buildPedestrian(pedestrianColors[Math.floor(hash(seed + 17) * pedestrianColors.length)]),
+      speed: 0.8 + hash(seed + 19) * 0.8,
+    }));
   }
 
   async load(tile) {
@@ -373,6 +520,7 @@ export class World {
     const wallsMb = new MeshBuilder(), roofsMb = new MeshBuilder();
     const treePos = [];
     const woods = [];
+    const vehiclePaths = [], walkingPaths = [];
 
     for (const el of elements) {
       const tags = el.tags || {};
@@ -399,6 +547,11 @@ export class World {
         const asphalt = new THREE.Color(tags.surface && /unpaved|dirt|ground|gravel|grass/.test(tags.surface) ? 0x7a6a50 : def[1]);
         const layerLift = tags.layer ? Math.max(0, Math.min(2, +tags.layer)) * 0.02 : 0;
         addRibbon(roadsMb, pts, width, 0.06 + layerLift, asphalt);
+        if (!/^(footway|path|pedestrian|cycleway|bridleway|track)$/.test(tags.highway)) vehiclePaths.push(pts);
+        if (/^(footway|path|pedestrian)$/.test(tags.highway)) walkingPaths.push(pts);
+        else if (width >= 5 && tags.sidewalk !== 'no') {
+          walkingPaths.push(offsetPath(pts, width / 2 + 1.8), offsetPath(pts, -width / 2 - 1.8));
+        }
         const major = width >= 8;
         if (width >= 5 && !/pedestrian/.test(tags.highway)) addRibbon(detail, pts, width + 3.6, 0.04, new THREE.Color(0x8d8c88));
         if (major && !/motorway/.test(tags.highway)) addDashes(detail, pts, 0.18, 0.08 + layerLift, new THREE.Color(0xe8e8e0), 3, 5);
@@ -420,6 +573,8 @@ export class World {
         if (isWood && own(pts[0][0], pts[0][1])) woods.push(pts);
       }
     }
+
+    this.addActors(tile, vehiclePaths, walkingPaths);
 
     // trees from forests: scatter deterministically
     let scattered = 0;
