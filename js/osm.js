@@ -1,9 +1,11 @@
 // Client-side access to OpenStreetMap data through the public Overpass API.
 import { logEvent, hostOf } from './log.js';
+import { getCachedTile, putCachedTile } from './tilecache.js';
 const ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
+  'https://ovp.dresel.systems/api/interpreter'
 ];
 
 export function tileFilename(south, west, north, east) {
@@ -35,8 +37,9 @@ async function fetchWithTimeout(url, options, signal, ms) {
   }
 }
 
-// Look for the tile in the local mapdata folder. Resolves to the elements, or
-// null when the file is missing or unusable.
+// Look for the tile in the caches: level 1 is the local mapdata folder, level 2
+// the browser cache (IndexedDB). Resolves to { elements, source } with source
+// 'cache' or 'browser', or null when the tile is in neither.
 export async function loadCachedOsm(south, west, north, east, signal) {
   const file = tileFilename(south, west, north, east);
   try {
@@ -45,11 +48,22 @@ export async function loadCachedOsm(south, west, north, east, signal) {
       const json = await cached.json();
       if (Array.isArray(json.elements)) {
         logEvent(`✓ ${file} (${json.elements.length} elements)`, 'ok');
-        return json.elements;
+        return { elements: json.elements, source: 'cache' };
       }
     }
   } catch (e) {
     if (e.name === 'AbortError') throw e;
+  }
+  try {
+    const elements = await getCachedTile(file);
+    if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    if (elements) {
+      logEvent(`✓ browser cache ${file.split('/').pop()} (${elements.length} elements)`, 'ok');
+      return { elements, source: 'browser' };
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    logEvent(`· browser cache unavailable: ${e.message || e}`, 'info');
   }
   logEvent(`· ${file} not cached`, 'info');
   return null;
@@ -97,6 +111,7 @@ export async function downloadOsm(south, west, north, east, signal, onProgress =
       const elements = json.elements || [];
       logEvent(`✓ ${host} (${elements.length} elements, ${((performance.now() - t0) / 1000).toFixed(1)} s)`, 'ok');
       attemptsPerTile.delete(file);
+      putCachedTile(file, elements).catch((e) => logEvent(`· could not store ${file} in browser cache: ${e.message || e}`, 'info'));
       return { elements, source: 'osm' };
     } catch (e) {
       if (e.name === 'AbortError') {

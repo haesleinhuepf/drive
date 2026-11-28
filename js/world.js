@@ -999,13 +999,14 @@ export class World {
     return [a.lat, a.lon, b.lat, b.lon];
   }
 
-  // Look the tile up in the local mapdata folder. Sets tile.cached to the
-  // elements when found, to false when not (undefined while still looking).
+  // Look the tile up in the mapdata folder and the browser cache. Sets
+  // tile.cached to { elements, source } when found, to false when not
+  // (undefined while still looking).
   probeCache(tile) {
     const bounds = this.tileBounds(tile);
     tile.filename = tileFilename(...bounds);
     loadCachedOsm(...bounds, tile.abort.signal)
-      .then((elements) => { tile.cached = elements || false; })
+      .then((hit) => { tile.cached = hit || false; })
       .catch((e) => { if (e.name !== 'AbortError') tile.cached = false; });
   }
 
@@ -1018,7 +1019,7 @@ export class World {
     try {
       const bounds = this.tileBounds(tile);
       const osm = fromCache
-        ? Promise.resolve({ elements: tile.cached, source: 'cache' })
+        ? Promise.resolve(tile.cached)
         : downloadOsm(...bounds, tile.abort.signal, (p) => { tile.osmPhase = p; });
       const [, data] = await Promise.all([
         this.terrain.ensure(...bounds).catch(() => {}),

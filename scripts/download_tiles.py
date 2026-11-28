@@ -27,6 +27,7 @@ ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
+    "https://ovp.dresel.systems/api/interpreter",
 ]
 MAX_ATTEMPTS_PER_SERVER = 2
 REQUEST_TIMEOUT = 45  # seconds

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Projection, geocode } from './geo.js';
 import { World, getGroundTexture, TILE } from './world.js';
 import { buildVehicle } from './actors.js';
+import { countCachedTiles, exportCachedTilesZip } from './tilecache.js';
 
 const $ = (id) => document.getElementById(id);
 const COARSE = window.matchMedia('(pointer: coarse)').matches;
@@ -126,6 +127,36 @@ $('downloadTile').addEventListener('click', () => {
   link.click();
   downloadedTiles.add(tile.filename);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+async function updateExportButton() {
+  try {
+    const n = await countCachedTiles();
+    $('exportCache').textContent = `🗜 Export browser cache (${n})`;
+    $('exportCache').disabled = n === 0;
+  } catch {
+    $('exportCache').textContent = '🗜 Browser cache unavailable';
+    $('exportCache').disabled = true;
+  }
+}
+updateExportButton();
+setInterval(updateExportButton, 5000);
+$('exportCache').addEventListener('click', async () => {
+  const btn = $('exportCache');
+  btn.disabled = true;
+  btn.textContent = '🗜 Packing…';
+  try {
+    const { blob } = await exportCachedTilesZip();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'mapdata.zip';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {
+    console.warn('export failed', e);
+  } finally {
+    updateExportButton();
+  }
 });
 $('cancelPlace').addEventListener('click', closeDialog);
 $('placeForm').addEventListener('submit', async (e) => {
@@ -463,6 +494,7 @@ function drawMap() {
   const tile = world.tileAt(car.x, car.z);
   const source = !tile?.ready ? ['#888', 'Map tile loading'] :
     tile.source === 'cache' ? ['#28a745', 'Loaded from mapdata cache'] :
+    tile.source === 'browser' ? ['#2d7ff9', 'Loaded from browser cache'] :
     downloadedTiles.has(tile.filename) ? ['#f39c12', 'Map tile downloaded'] : ['#d32f2f', 'Loaded from OpenStreetMap'];
   $('mapSource').style.background = source[0];
   $('mapSource').setAttribute('aria-label', source[1]);
