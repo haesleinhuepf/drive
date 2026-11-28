@@ -235,6 +235,95 @@ function addPolygonFlat(mb, poly, y, color, holes = []) {
   }
 }
 
+// ---------- street names painted on the road surface ----------
+const LABEL_SPACING = 160; // metres between repeated labels along one way
+const labelCache = new Map(); // name -> { material, aspect }; shared by all tiles
+
+function labelMaterial(name) {
+  let entry = labelCache.get(name);
+  if (entry) return entry;
+  const fontPx = 56, pad = 12;
+  const c = document.createElement('canvas');
+  const g = c.getContext('2d');
+  const font = `bold ${fontPx}px "Segoe UI", Arial, sans-serif`;
+  g.font = font;
+  c.width = Math.ceil(g.measureText(name).width) + pad * 2;
+  c.height = Math.round(fontPx * 1.3);
+  g.font = font;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(240,240,232,0.85)';
+  g.fillText(name, c.width / 2, c.height / 2 + 2);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 16;
+  const material = new THREE.MeshStandardMaterial({
+    map: tex, transparent: true, depthWrite: false, roughness: 0.8,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  entry = { material, aspect: c.width / c.height };
+  labelCache.set(name, entry);
+  return entry;
+}
+
+// Piece of a polyline between two distances, sampled every ~1 m so the text can bend with the road.
+function subPath(pts, d0, d1) {
+  const out = [];
+  for (let d = d0; d < d1; d += 1) { const p = pointAlongPath(pts, d); out.push([p.x, p.z]); }
+  const p = pointAlongPath(pts, d1);
+  out.push([p.x, p.z]);
+  return out;
+}
+
+// Textured strip following the path; u runs along the text, v across it.
+function addTextStrip(mb, pts, height, y) {
+  const n = pts.length;
+  const white = new THREE.Color(1, 1, 1);
+  const total = pathLength(pts);
+  const L = [], R = [], U = [];
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    if (i) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+    const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
+    const nx = -dz / l * height / 2, nz = dx / l * height / 2;
+    const lx = pts[i][0] + nx, lz = pts[i][1] + nz, rx = pts[i][0] - nx, rz = pts[i][1] - nz;
+    L.push([lx, y + H(lx, lz), lz]);
+    R.push([rx, y + H(rx, rz), rz]);
+    U.push(s / total);
+  }
+  // the left side (+normal) is the bottom edge of the text (v = 0), the right side its top
+  for (let i = 0; i < n - 1; i++) {
+    mb.tri(L[i], L[i + 1], R[i], white, [U[i], 0, U[i + 1], 0, U[i], 1]);
+    mb.tri(R[i], L[i + 1], R[i + 1], white, [U[i], 1, U[i + 1], 0, U[i + 1], 1]);
+  }
+}
+
+function addStreetLabels(builders, pts, name, width, y, own) {
+  pts = dedupe(pts);
+  const length = pathLength(pts);
+  const height = Math.min(3.2, Math.max(1.4, width * 0.45));
+  const { aspect } = labelMaterial(name);
+  const textLen = height * aspect;
+  if (length < textLen + 8) return;
+  const count = Math.max(1, Math.floor(length / LABEL_SPACING));
+  const step = length / count;
+  for (let k = 0; k < count; k++) {
+    const centre = step * (k + 0.5);
+    const c = pointAlongPath(pts, centre);
+    if (!own(c.x, c.z)) continue;
+    let path = subPath(pts, centre - textLen / 2, centre + textLen / 2);
+    // skip sharp bends, the text would be unreadable
+    const h0 = pointAlongPath(path, 0.5).heading, h1 = pointAlongPath(path, textLen - 0.5).heading;
+    const turn = Math.abs(Math.atan2(Math.sin(h1 - h0), Math.cos(h1 - h0)));
+    if (turn > 0.9) continue;
+    // read west to east (upright when north is up), like on a map
+    if (path[path.length - 1][0] < path[0][0]) path = path.reverse();
+    const mb = (builders[name] ||= new MeshBuilder());
+    addTextStrip(mb, path, height, y);
+  }
+}
+
 let groundTexture = null;
 export function getGroundTexture() {
   if (groundTexture) return groundTexture;
@@ -514,6 +603,7 @@ export class World {
     const treePos = [];
     const woods = [];
     const vehicleWays = [], walkingPaths = [];
+    const labels = {}; // street name -> MeshBuilder
 
     for (const el of elements) {
       const tags = el.tags || {};
@@ -560,6 +650,9 @@ export class World {
         if (/motorway|trunk/.test(tags.highway)) {
           addRibbon(detail, pts, width + 0.6, 0.065, new THREE.Color(0xdedede));
           addRibbon(detail, pts, width - 0.6, 0.07, asphalt);
+        }
+        if (tags.name && width >= 4 && !/^(footway|path|cycleway|bridleway|track)$/.test(tags.highway) && tags.tunnel !== 'yes') {
+          addStreetLabels(labels, pts, tags.name, width, 0.1 + layerLift, own);
         }
         for (let k = 0; k < pts.length - 1; k++) tile.roadSegs.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], width, tags.name]);
       } else if (tags.waterway) {
@@ -615,6 +708,10 @@ export class World {
       }
     }
     if (!detail.empty) addMesh(tile.near, detail.build(), materials.roofNear);
+    for (const name in labels) {
+      const m = addMesh(tile.near, labels[name].build(), labelMaterial(name).material);
+      m.renderOrder = 1;
+    }
 
     for (const name of FACADE_NAMES) {
       const mb = wallsMb[name];
