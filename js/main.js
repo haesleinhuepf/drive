@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Projection, geocode } from './geo.js';
 import { World, getGroundTexture } from './world.js';
+import { buildVehicle } from './actors.js';
 
 const $ = (id) => document.getElementById(id);
 const COARSE = window.matchMedia('(pointer: coarse)').matches;
@@ -59,40 +60,8 @@ ground.receiveShadow = true;
 scene.add(ground);
 
 // ---------- car ----------
-function buildCar() {
-  const car = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color: 0xc1121f, roughness: 0.25, metalness: 0.6 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x1b2a38, roughness: 0.05, metalness: 0.8 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
-  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; car.add(m); return m; };
-  add(new THREE.BoxGeometry(1.8, 0.55, 4.2), paint, 0, 0.62, 0);
-  add(new THREE.BoxGeometry(1.6, 0.5, 2.0), glass, 0, 1.12, 0.2);
-  add(new THREE.BoxGeometry(1.5, 0.06, 1.7), paint, 0, 1.4, 0.2);
-  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.25, 16).rotateZ(Math.PI / 2);
-  car.userData.wheels = [];
-  for (const [x, z] of [[-0.9, -1.3], [0.9, -1.3], [-0.9, 1.3], [0.9, 1.3]]) {
-    const w = add(wheelGeo, dark, x, 0.34, z);
-    car.userData.wheels.push(w);
-  }
-  const head = new THREE.MeshStandardMaterial({ color: 0xffffee, emissive: 0xffffcc, emissiveIntensity: 1.5 });
-  const tail = new THREE.MeshStandardMaterial({ color: 0xff2020, emissive: 0xff0000, emissiveIntensity: 0.6 });
-  car.userData.tail = tail;
-  for (const x of [-0.6, 0.6]) {
-    add(new THREE.BoxGeometry(0.4, 0.15, 0.06), head, x, 0.68, -2.12);
-    add(new THREE.BoxGeometry(0.4, 0.15, 0.06), tail, x, 0.68, 2.12);
-  }
-  // turn signals: front and rear corners plus a repeater on each side (left = -x)
-  car.userData.blinkers = {};
-  for (const side of [-1, 1]) {
-    const mat = new THREE.MeshStandardMaterial({ color: 0xff9a1a, emissive: 0xff8800, emissiveIntensity: 0 });
-    car.userData.blinkers[side < 0 ? 'left' : 'right'] = mat;
-    add(new THREE.BoxGeometry(0.1, 0.13, 0.06), mat, side * 0.85, 0.68, -2.12);
-    add(new THREE.BoxGeometry(0.1, 0.13, 0.06), mat, side * 0.85, 0.68, 2.12);
-    add(new THREE.BoxGeometry(0.04, 0.08, 0.2), mat, side * 0.91, 0.75, -1.4);
-  }
-  return car;
-}
-const carMesh = buildCar();
+// Same model as the traffic cars, but with its own switchable brake lights and blinkers.
+const carMesh = buildVehicle('car', 0xc1121f, { player: true });
 scene.add(carMesh);
 
 // ---------- state ----------
