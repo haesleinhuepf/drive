@@ -4,6 +4,11 @@ import { Terrain } from './terrain.js';
 
 export const TILE = 600;
 const NEAR_DIST = 380; // tiles closer than this get the detailed (near) representation
+const CAR_DENSITY = 5; // multiplier on the base traffic density (spacing divided, per-tile cap multiplied)
+const PEDESTRIAN_DENSITY = 10;
+const SEED_RADIUS = 250; // extra actors around the start point after game start / changing places
+const SEED_CARS = 4; // per tile overlapping the seed circle
+const SEED_PEDESTRIANS = 6;
 
 const ROADS = {
   motorway: [14, 0x3b3e43], motorway_link: [8, 0x3b3e43],
@@ -365,6 +370,7 @@ export class World {
     this.active = 0;
     this.errors = 0;
     this.terrain = new Terrain(projection);
+    this.seedPoint = { x: 0, z: 0 };
     this.root = new THREE.Group();
     scene.add(this.root);
   }
@@ -377,6 +383,7 @@ export class World {
     this.queue = [];
     this.proj = projection;
     this.terrain = new Terrain(projection);
+    this.seedPoint = { x: 0, z: 0 };
   }
 
   tileAt(x, z) { return this.tiles.get(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`); }
@@ -384,6 +391,8 @@ export class World {
   isTileReady(x, z) { const t = this.tileAt(x, z); return !!(t && t.ready); }
 
   update(car, px, pz, dt) {
+    // stop seeding once the player has left the start area, so revisited tiles look normal
+    if (this.seedPoint && Math.hypot(px - this.seedPoint.x, pz - this.seedPoint.z) > TILE * 1.5) this.seedPoint = null;
     const ahead = Math.min(car.speed * 2, 450);
     const fx = px + Math.sin(car.heading) * ahead * -1;
     const fz = pz + Math.cos(car.heading) * ahead * -1;
@@ -440,31 +449,51 @@ export class World {
 
   addActors(tile, vehiclePaths, walkingPaths) {
     const urban = Math.min(1, tile.buildings.length / 45);
+    const tileSeed = tile.i * 73856093 ^ tile.j * 19349663;
+    const place = (path, length, d, point, makeActor, seed) => {
+      const actor = makeActor(seed);
+      actor.path = path;
+      actor.length = length;
+      // start about half of the actors on their way back so traffic flows in both directions
+      actor.phase = hash(seed + 23) < 0.5 ? d : length * 2 - d;
+      actor.mesh.position.set(point.x, this.heightAt(point.x, point.z), point.z);
+      actor.mesh.rotation.y = point.heading;
+      tile.near.add(actor.mesh);
+      tile.actors.push(actor);
+    };
+    const prepared = (paths) => paths.map((p) => dedupe(p)).map((path) => ({ path, length: pathLength(path) })).filter((p) => p.length >= 25);
     const spawn = (paths, spacing, limit, makeActor) => {
       let count = 0;
       for (let i = 0; i < paths.length && count < limit; i++) {
-        const path = dedupe(paths[i]);
-        const length = pathLength(path);
-        if (length < 25) continue;
-        const seed = tile.i * 73856093 ^ tile.j * 19349663 ^ i * 83492791;
+        const { path, length } = paths[i];
+        const seed = tileSeed ^ i * 83492791;
         const gap = spacing * (0.8 + hash(seed) * 0.4);
         for (let d = hash(seed + 1) * gap; d < length && count < limit; d += gap) {
           const point = pointAlongPath(path, d);
           if (Math.floor(point.x / TILE) !== tile.i || Math.floor(point.z / TILE) !== tile.j) continue;
-          const actor = makeActor(seed + count);
-          actor.path = path;
-          actor.length = length;
-          actor.phase = d;
-          actor.mesh.position.set(point.x, this.heightAt(point.x, point.z), point.z);
-          actor.mesh.rotation.y = point.heading;
-          tile.near.add(actor.mesh);
-          tile.actors.push(actor);
+          place(path, length, d, point, makeActor, seed + count);
           count++;
         }
       }
     };
-    const carSpacing = 320 - urban * 220;
-    spawn(vehiclePaths, carSpacing, 36, (seed) => {
+    // Extra actors at pseudo-random spots, optionally restricted to a circle around a point.
+    const scatter = (paths, n, salt, makeActor, near) => {
+      const total = paths.reduce((s, p) => s + p.length, 0);
+      if (!total) return;
+      for (let k = 0, tries = 0; k < n && tries < n * 60; tries++) {
+        const seed = tileSeed ^ (salt + tries) * 2654435761;
+        let r = hash(seed + 3) * total, idx = 0;
+        while (idx < paths.length - 1 && r > paths[idx].length) r -= paths[idx++].length;
+        const { path, length } = paths[idx];
+        const d = Math.min(r, length);
+        const point = pointAlongPath(path, d);
+        if (Math.floor(point.x / TILE) !== tile.i || Math.floor(point.z / TILE) !== tile.j) continue;
+        if (near && Math.hypot(point.x - near.x, point.z - near.z) > near.r) continue;
+        place(path, length, d, point, makeActor, seed);
+        k++;
+      }
+    };
+    const makeCar = (seed) => {
       const choice = hash(seed + 9);
       let type = 'car', color = [0x435d70, 0x77716a, 0x52654d, 0x9b3d34, 0xd4d0c8][Math.floor(hash(seed + 11) * 5)];
       if (choice >= 0.99) { type = 'taxi'; color = 0xffd72e; }
@@ -472,12 +501,22 @@ export class World {
       else if (choice >= 0.89) { type = 'singleCoach'; color = 0xf0c72f; }
       else if (choice >= 0.78) { type = 'truck'; color = 0xbab9b1; }
       return { mesh: buildVehicle(type, color), speed: (type === 'truck' || type.includes('Coach') ? 7 : 9) + hash(seed + 15) * 7 };
-    });
+    };
     const pedestrianColors = [0x314e70, 0x793f38, 0x536846, 0x50435e, 0x9a7046];
-    spawn(walkingPaths, 420 - urban * 300, 24, (seed) => ({
+    const makePedestrian = (seed) => ({
       mesh: buildPedestrian(pedestrianColors[Math.floor(hash(seed + 17) * pedestrianColors.length)]),
       speed: 0.8 + hash(seed + 19) * 0.8,
-    }));
+    });
+    const cars = prepared(vehiclePaths), walkers = prepared(walkingPaths);
+    spawn(cars, (320 - urban * 220) / CAR_DENSITY, 36 * CAR_DENSITY, makeCar);
+    spawn(walkers, (420 - urban * 300) / PEDESTRIAN_DENSITY, 24 * PEDESTRIAN_DENSITY, makePedestrian);
+    // seed traffic around the start point so the first view is not empty
+    const s = this.seedPoint;
+    if (s) {
+      const near = { x: s.x, z: s.z, r: SEED_RADIUS };
+      scatter(cars, SEED_CARS, 303, makeCar, near);
+      scatter(walkers, SEED_PEDESTRIANS, 404, makePedestrian, near);
+    }
   }
 
   async load(tile) {
