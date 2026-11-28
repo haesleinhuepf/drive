@@ -50,6 +50,7 @@ On startup and after changing places, the camera descends from an overhead map v
   At the end of a street, vehicles pick a connected street (preferring to go straight on, turning around only at dead ends),
   slow down for turns and stop behind vehicles ahead of them, including your car.
 * Elevation: terrain height comes from the public Terrarium elevation tiles (loaded client-side). Streets, buildings and trees follow the terrain, the car pitches with the slope and slows down uphill.
+* Acceleration is reduced off roads. If the car cannot move while accelerating, it is automatically moved to a nearby clear spot.
 * Building heights come from OSM tags (`height`, `building:levels`), colours from `building:colour` where available.
 * Buildings, trees and pedestrians are solid – the car stops when it hits them.
 * Hitting another vehicle pushes both vehicles apart depending on their mass (a bus barely moves); both then slide to a stop.
