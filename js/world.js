@@ -34,13 +34,6 @@ const LANDUSE = {
 
 let H = () => 0; // terrain height lookup used while building a tile
 
-function hash(n) {
-  let h = Math.imul(n | 0, 0x9e3779b1) ^ 0x85ebca6b;
-  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
-  h ^= h >>> 12;
-  return (h >>> 0) / 4294967296;
-}
-
 // Seed derived from geographic coordinates (rounded to ~1 m), so a building keeps its look
 // independent of the projection origin, the tile it is loaded from and the OSM element id.
 function geoSeed(geometry) {
