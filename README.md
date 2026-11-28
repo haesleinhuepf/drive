@@ -55,5 +55,5 @@ The circular minimap is north-up and follows the car. Its indicator shows the cu
 
 ## Credits
 
-Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, geocoding by Nominatim,
+Map dat in the [mapdata](mapdata) folder © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors licensed [ODBL](https://opendatacommons.org/licenses/odbl/), geocoding by Nominatim,
 rendering by [three.js](https://threejs.org) (MIT, bundled in `vendor/`).
