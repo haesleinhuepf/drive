@@ -14,8 +14,16 @@ export const VEHICLES = {
   truck: { size: [2.4, 3.45, 8], mass: 7500 },
   singleCoach: { size: [2.5, 2.8, 10], mass: 11000 },
   doubleCoach: { size: [2.5, 4.2, 12], mass: 14000 },
-  tram: { size: [2.3, 3.2, 27], mass: 32000 },
+  tram: { size: [2.3, 2.88, 27], mass: 32000 },
 };
+
+// A tram is three equal sections joined by bellows. Each section's centre is `hitch` metres
+// from the joint points at its front and rear, so a trailer pivots around the middle of a joint.
+export const TRAM_JOINT = 0.45;
+export function tramSections() {
+  const section = (VEHICLES.tram.size[2] - TRAM_JOINT * 2) / 3;
+  return { count: 3, section, hitch: section / 2 + TRAM_JOINT / 2 };
+}
 
 const actorMaterials = new Map();
 const actorGeometries = {
@@ -202,39 +210,46 @@ function buildCoach(b, double) {
   }
 }
 
-function buildTram(b) {
-  const { m } = b, [w, h, l] = VEHICLES.tram.size;
-  const joint = 0.45, section = (l - joint * 2) / 3, floor = 0.35, top = floor + h;
-  for (let i = 0; i < 3; i++) {
-    const z = -l / 2 + section / 2 + i * (section + joint);
-    b.box(m.body, [0, floor + h / 2, z], [w, h, section]);
-    b.box(m.dark, [0, floor + 0.12, z], [w + 0.02, 0.24, section + 0.02]);
-    b.pair(m.glass, [w / 2 + 0.01, floor + 1.95, z], [0.035, 0.8, section - 1.5]);
-    for (let n = 1; n < 5; n++) {
-      const windowZ = z - (section - 1.5) / 2 + n * (section - 1.5) / 5;
-      b.pair(m.trim, [w / 2 + 0.035, floor + 1.95, windowZ], [0.04, 0.86, 0.07]);
-    }
-    b.box(m.glass, [w / 2 + 0.035, floor + 1.15, z + section * 0.2], [0.04, 1.55, 0.85]);
-    b.box(m.trim, [w / 2 + 0.06, floor + 1.15, z + section * 0.2], [0.025, 1.58, 0.05]);
-    for (const axleZ of [z - section * 0.28, z + section * 0.28]) b.axle(axleZ, w / 2 - 0.12, 0.42, 0.28);
-    if (i === 0) {
-      b.box(m.glass, [0, floor + 2.0, -l / 2 - 0.01], [w * 0.78, 0.9, 0.035]);
-      b.pair(m.head, [w / 2 - 0.32, floor + 0.55, -l / 2 - 0.03], [0.3, 0.18, 0.06]);
-    }
-    if (i === 2) {
-      b.box(m.glass, [0, floor + 2.0, l / 2 + 0.01], [w * 0.78, 0.9, 0.035]);
-      b.pair(m.tail, [w / 2 - 0.32, floor + 0.55, l / 2 + 0.03], [0.3, 0.18, 0.06]);
-    }
-    if (i < 2) {
-      const jointZ = z + section / 2 + joint / 2;
-      b.box(m.dark, [0, floor + h / 2, jointZ], [w - 0.08, h - 0.12, joint]);
-      for (let n = 0; n < 4; n++) {
-        const ribZ = jointZ - joint * 0.3 + n * joint * 0.2;
-        b.pair(m.trim, [w / 2 - 0.03, floor + h / 2, ribZ], [0.045, h - 0.2, 0.045]);
-      }
+// Section i of a tram (0 = front), centred on its own origin. Trailers (i > 0) carry the bellows
+// to the section in front of them, centred on the joint point so it stays connected while turning.
+function buildTramSection(b, i) {
+  const { m } = b, [w, h] = VEHICLES.tram.size, { count, section, hitch } = tramSections();
+  const floor = 0.35, top = floor + h, f = -section / 2, r = section / 2, joint = TRAM_JOINT;
+  b.box(m.body, [0, floor + h / 2, 0], [w, h, section]);
+  b.box(m.dark, [0, floor + 0.12, 0], [w + 0.02, 0.24, section + 0.02]);
+  b.pair(m.glass, [w / 2 + 0.01, floor + 1.75, 0], [0.035, 0.72, section - 1.5]);
+  for (let n = 1; n < 5; n++) {
+    const windowZ = f + 0.75 + n * (section - 1.5) / 5;
+    b.pair(m.trim, [w / 2 + 0.035, floor + 1.75, windowZ], [0.04, 0.78, 0.07]);
+  }
+  b.box(m.glass, [w / 2 + 0.035, floor + 1.05, section * 0.2], [0.04, 1.4, 0.85]);
+  b.box(m.trim, [w / 2 + 0.06, floor + 1.05, section * 0.2], [0.025, 1.43, 0.05]);
+  for (const axleZ of [-section * 0.28, section * 0.28]) b.axle(axleZ, w / 2 - 0.12, 0.42, 0.28);
+  if (i === 0) {
+    b.box(m.glass, [0, floor + 1.8, f - 0.01], [w * 0.78, 0.81, 0.035]);
+    b.pair(m.head, [w / 2 - 0.32, floor + 0.55, f - 0.03], [0.3, 0.18, 0.06]);
+  }
+  if (i === count - 1) {
+    b.box(m.glass, [0, floor + 1.8, r + 0.01], [w * 0.78, 0.81, 0.035]);
+    b.pair(m.tail, [w / 2 - 0.32, floor + 0.55, r + 0.03], [0.3, 0.18, 0.06]);
+  }
+  if (i > 0) {
+    b.box(m.dark, [0, floor + h / 2, -hitch], [w - 0.08, h - 0.12, joint]);
+    for (let n = 0; n < 4; n++) {
+      const ribZ = -hitch - joint * 0.3 + n * joint * 0.2;
+      b.pair(m.trim, [w / 2 - 0.03, floor + h / 2, ribZ], [0.045, h - 0.2, 0.045]);
     }
   }
-  b.box(m.glass, [0, top + 0.03, 0], [w * 0.35, 0.06, l - 1]);
+  b.box(m.glass, [0, top + 0.03, 0], [w * 0.35, 0.06, section - 0.5]);
+}
+
+function buildTram(b) {
+  const { count, hitch } = tramSections();
+  for (let i = 0; i < count; i++) {
+    const start = b.group.children.length;
+    buildTramSection(b, i);
+    for (const part of b.group.children.slice(start)) part.position.z += i * hitch * 2;
+  }
 }
 
 // Bakes all parts into one non-indexed geometry per material, so a traffic vehicle costs only a few draw calls.
@@ -290,11 +305,27 @@ export function buildVehicle(type, color, { player = false } = {}) {
     group.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     return group;
   }
-  const key = `${type}:${color}`;
-  if (!mergedVehicles.has(key)) mergedVehicles.set(key, mergeByMaterial(assemble(type, color, TRAFFIC_LAMPS).group));
-  const group = new THREE.Group();
-  for (const [geometry, material] of mergedVehicles.get(key)) group.add(new THREE.Mesh(geometry, material));
-  return group;
+  const merged = (key, build) => {
+    if (!mergedVehicles.has(key)) mergedVehicles.set(key, mergeByMaterial(build()));
+    const group = new THREE.Group();
+    for (const [geometry, material] of mergedVehicles.get(key)) group.add(new THREE.Mesh(geometry, material));
+    return group;
+  };
+  if (type === 'tram') {
+    // one child group per section, each posed on its own (userData.sections, front first)
+    const group = new THREE.Group();
+    group.userData.sections = Array.from({ length: tramSections().count }, (_, i) => {
+      const section = merged(`tram${i}:${color}`, () => {
+        const b = new VehicleBuilder(color, TRAFFIC_LAMPS);
+        buildTramSection(b, i);
+        return b.group;
+      });
+      group.add(section);
+      return section;
+    });
+    return group;
+  }
+  return merged(`${type}:${color}`, () => assemble(type, color, TRAFFIC_LAMPS).group);
 }
 
 // ---------- pedestrians ----------

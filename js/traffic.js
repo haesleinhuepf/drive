@@ -1,7 +1,7 @@
 // Ambient traffic: a road graph built from the OSM ways of all loaded tiles,
 // right-hand lanes, routing across junctions, car following and crash physics.
 import * as THREE from 'three';
-import { hash, buildVehicle, VEHICLES } from './actors.js';
+import { hash, buildVehicle, VEHICLES, tramSections } from './actors.js';
 
 const TRIM = 6; // lane paths are left this far before / joined this far after a junction node
 const CELL = 40; // spatial grid for the car-following lookup
@@ -156,6 +156,25 @@ class Way {
   }
 }
 
+// The parts of a vehicle that collide: the car itself plus, for a tram, its trailers.
+export const bodies = (car) => (car.trailers ? [car, ...car.trailers] : [car]);
+
+// Each trailer hangs from the rear joint of the section in front of it: its front joint is put on
+// that point and its body turns towards it, like a towed trailer.
+function pullTrailers(car) {
+  if (!car.trailers) return;
+  const { hitch } = tramSections();
+  let lead = car;
+  for (const t of car.trailers) {
+    const hx = lead.x + Math.sin(lead.heading) * hitch, hz = lead.z + Math.cos(lead.heading) * hitch;
+    let ux = hx - t.x, uz = hz - t.z;
+    const l = Math.hypot(ux, uz);
+    if (l < 1e-6) { ux = -Math.sin(lead.heading); uz = -Math.cos(lead.heading); } else { ux /= l; uz /= l; }
+    t.x = hx - ux * hitch; t.z = hz - uz * hitch; t.heading = Math.atan2(-ux, -uz);
+    lead = t;
+  }
+}
+
 function segmentHeading(pts, from, to) {
   const dx = pts[to][0] - pts[from][0], dz = pts[to][1] - pts[from][1], l = Math.hypot(dx, dz) || 1;
   return [dx / l, dz / l];
@@ -302,11 +321,30 @@ export class Traffic {
       else if (choice >= 0.78) { type = 'truck'; color = 0xbab9b1; }
     }
     const { size, mass } = VEHICLES[type];
-    return {
-      id: this.nextId = (this.nextId || 0) + 1, mesh: buildVehicle(type, color), type, hw: size[0] / 2, hl: size[2] / 2, mass,
+    // a tram's own pose is that of its front section; `reach` is how far the vehicle extends from it
+    const hl = tram ? tramSections().section / 2 : size[2] / 2;
+    const car = {
+      id: this.nextId = (this.nextId || 0) + 1, mesh: buildVehicle(type, color), type, hw: size[0] / 2, hl, reach: tram ? size[2] - hl : hl, mass,
       cruise: (type === 'truck' || type.includes('Coach') ? 7 : type === 'tram' ? 8 : 9) + hash(seed + 15) * (type === 'tram' ? 5 : 7), speed: 0,
       x: 0, z: 0, heading: 0, crash: null,
     };
+    if (tram) {
+      car.trailers = Array.from({ length: tramSections().count - 1 }, () => ({ x: 0, z: 0, heading: 0, hw: car.hw, hl, id: car.id, owner: car }));
+    }
+    return car;
+  }
+
+  // Lines the trailers up behind the front section along its lane.
+  layTrailers(car) {
+    if (!car.trailers) return;
+    const { hitch } = tramSections();
+    car.trailers.forEach((t, k) => {
+      const back = 2 * hitch * (k + 1);
+      const p = car.s >= back ? sample(car.path, car.s - back)
+        : { x: car.x + Math.sin(car.heading) * back, z: car.z + Math.cos(car.heading) * back, heading: car.heading };
+      Object.assign(t, { x: p.x, z: p.z, heading: p.heading });
+    });
+    pullTrailers(car);
   }
 
   // Places a car on lane k of `way` (direction dir) at fraction t of the lane; returns false if `accept` rejects the spot.
@@ -316,6 +354,7 @@ export class Traffic {
     Object.assign(car, { way, dir, lane: k, path, s, sEnd: path.length - Math.min(TRIM, path.length * 0.3), turn: null, speed: car.cruise * 0.6 });
     car.next = this.chooseNext(car);
     car.x = p.x; car.z = p.z; car.heading = p.heading;
+    this.layTrailers(car);
     return true;
   }
 
@@ -398,7 +437,7 @@ export class Traffic {
         const t = dir > 0 ? d / way.length : 1 - d / way.length;
         const free = (p) => {
           const dist = Math.hypot(p.x - px, p.z - pz);
-          return dist >= SPAWN_MIN_DIST && dist <= r && !cars.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < o.hl + car.hl + 4);
+          return dist >= SPAWN_MIN_DIST && dist <= r && !cars.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < o.reach + car.reach + 4);
         };
         if (!this.place(car, way, dir, k, t, free)) continue;
         this.group.add(car.mesh);
@@ -519,7 +558,7 @@ export class Traffic {
       if (!grid.has(k)) grid.set(k, []);
       grid.get(k).push(o);
     };
-    for (const car of cars) insert(car);
+    for (const car of cars) for (const body of bodies(car)) insert(body);
     const me = { x: player.x, z: player.z, heading: player.heading, hw: PLAYER_SIZE.hw, hl: PLAYER_SIZE.hl, player: true };
     insert(me);
 
@@ -531,22 +570,23 @@ export class Traffic {
       if (Math.hypot(car.x - player.x, car.z - player.z) > VIEW_DIST && (car.id + this.frame) % 4) continue;
       const step = Math.min(car.dt, 0.25);
       car.dt = 0;
-      if (car.crash) { this.updateCrash(car, step); this.updateMesh(car, heightAt); continue; }
+      if (car.crash) { this.updateCrash(car, step); pullTrailers(car); this.updateMesh(car, heightAt); continue; }
       const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
       const look = Math.min(45, 10 + car.speed * 2.5);
       let gap = Infinity;
       const cx = Math.floor(car.x / CELL), cz = Math.floor(car.z / CELL);
       for (let a = cx - 1; a <= cx + 1; a++) for (let b = cz - 1; b <= cz + 1; b++) {
         for (const o of grid.get(key(a, b)) || []) {
-          if (o === car) continue;
+          if (o === car || o.owner === car) continue;
           const dx = o.x - car.x, dz = o.z - car.z, f = dx * fx + dz * fz;
           if (f <= 0 || f > look + car.hl + o.hl) continue;
           const rel = o.heading - car.heading, c = Math.cos(rel), s = Math.sin(rel);
+          const crashed = (o.owner || o).crash;
           // only traffic in the same driving direction, but always the player and crashed cars
-          if (c < 0.5 && !o.player && !o.crash) continue;
+          if (c < 0.5 && !o.player && !crashed) continue;
           const lat = dx * -fz + dz * fx;
           if (Math.abs(lat) > (car.hw + Math.abs(c) * o.hw + Math.abs(s) * o.hl) * 0.85) continue;
-          if (!o.player && !o.crash) {
+          if (!o.player && !crashed) {
             // when merging side by side both cars may see each other ahead: only the one further behind waits
             const back = dx * Math.sin(o.heading) + dz * Math.cos(o.heading);
             if (back > 0 && (back > f || (back === f && car.id > o.id))) continue;
@@ -564,6 +604,7 @@ export class Traffic {
         cars.splice(i, 1);
         continue;
       }
+      pullTrailers(car);
       this.updateMesh(car, heightAt);
     }
   }
@@ -594,6 +635,14 @@ export class Traffic {
     const visible = Math.hypot(car.x - this.player.x, car.z - this.player.z) < VIEW_DIST;
     car.mesh.visible = visible;
     if (!visible) return;
+    const { sections } = car.mesh.userData;
+    if (sections) { // tram: every section is placed on its own, the group stays at the origin
+      bodies(car).forEach((p, i) => {
+        sections[i].position.set(p.x, heightAt ? heightAt(p.x, p.z) : 0, p.z);
+        sections[i].rotation.y = p.heading;
+      });
+      return;
+    }
     car.mesh.position.set(car.x, heightAt ? heightAt(car.x, car.z) : 0, car.z);
     car.mesh.rotation.y = car.heading;
   }
@@ -602,9 +651,9 @@ export class Traffic {
   // `p` needs x, z, heading, speed, vx, vz, spin. Returns true on impact.
   collidePlayer(p, onImpact) {
     let hit = false;
-    for (const car of this.cars) {
-      if (Math.abs(car.x - p.x) > car.hl + 3 || Math.abs(car.z - p.z) > car.hl + 3) continue;
-      const a = box(p.x, p.z, p.heading, PLAYER_SIZE.hw, PLAYER_SIZE.hl), b = box(car.x, car.z, car.heading, car.hw, car.hl);
+    for (const car of this.cars) for (const body of bodies(car)) {
+      if (Math.abs(body.x - p.x) > body.hl + 3 || Math.abs(body.z - p.z) > body.hl + 3) continue;
+      const a = box(p.x, p.z, p.heading, PLAYER_SIZE.hw, PLAYER_SIZE.hl), b = box(body.x, body.z, body.heading, body.hw, body.hl);
       const o = overlap(a, b);
       if (!o) continue;
       hit = true;
@@ -626,13 +675,14 @@ export class Traffic {
       p.spin = (p.spin || 0) + spin([cp[0] - a.x, cp[1] - a.z], F, m1, a.hw, a.hl);
       const c = car.crash || (car.crash = { vx: v2[0], vz: v2[1], spin: 0, rest: 0, from: null });
       c.vx = v2[0] - F[0] / m2; c.vz = v2[1] - F[1] / m2;
-      c.spin += spin([cp[0] - b.x, cp[1] - b.z], [-F[0], -F[1]], m2, b.hw, b.hl);
+      if (body === car) c.spin += spin([cp[0] - b.x, cp[1] - b.z], [-F[0], -F[1]], m2, b.hw, b.hl); // a hit trailer only shoves the tram
       c.rest = 0; c.from = null;
       car.speed = 0;
       // push the boxes apart, the lighter one moves more
       const d = o.depth + 0.01;
       p.x += nx * d * m2 / (m1 + m2); p.z += nz * d * m2 / (m1 + m2);
       car.x -= nx * d * m1 / (m1 + m2); car.z -= nz * d * m1 / (m1 + m2);
+      if (body !== car) { body.x -= nx * d * m1 / (m1 + m2); body.z -= nz * d * m1 / (m1 + m2); }
     }
     return hit;
   }

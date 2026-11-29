@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Projection, geocode } from './geo.js';
 import { World, TILE } from './world.js';
 import { buildVehicle } from './actors.js';
+import { bodies } from './traffic.js';
 import { countCachedTiles, exportCachedTilesZip, clearCachedTiles } from './tilecache.js';
 import { logEvent } from './log.js';
 
@@ -259,7 +260,7 @@ function recoverStuck(throttle) {
           world.hitsBuilding(x, z) || world.hitsBuilding(x + fx * 2.1, z + fz * 2.1) ||
           world.hitsBuilding(x - fx * 2.1, z - fz * 2.1) ||
           world.hitsObstacle(x, z, car.heading, 1) || world.hitsObstacle(x, z, car.heading, -1) ||
-          world.traffic.cars.some((other) => Math.hypot(other.x - x, other.z - z) < other.hl + 2.3)) continue;
+          world.traffic.cars.some((other) => bodies(other).some((o) => Math.hypot(o.x - x, o.z - z) < o.hl + 2.3))) continue;
       car.x = x; car.z = z;
       car.speed = car.vx = car.vz = car.spin = car.steer = 0;
       resetStuck();
