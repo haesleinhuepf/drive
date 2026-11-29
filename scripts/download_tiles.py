@@ -24,9 +24,9 @@ TILE = 600  # meters
 M_PER_DEG_LAT = 110574
 M_PER_DEG_LON = 111320
 ENDPOINTS = [
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
+    #"https://overpass-api.de/api/interpreter",
+    #"https://overpass.kumi.systems/api/interpreter",
+    #"https://overpass.private.coffee/api/interpreter",
     "https://ovp.dresel.systems/api/interpreter",
 ]
 MAX_ATTEMPTS_PER_SERVER = 2
