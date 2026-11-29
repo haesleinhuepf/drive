@@ -75,6 +75,7 @@ export async function downloadOsm(south, west, north, east, signal, onProgress =
   const bb = `${south},${west},${north},${east}`;
   const query = `[out:json][timeout:30];(
     way["highway"]["highway"!~"^(steps|proposed|construction|corridor|elevator)$"]["tunnel"!="yes"](${bb});
+    way["railway"~"^(tram|light_rail)$"]["tunnel"!="yes"](${bb});
     way["building"](${bb});
     relation["building"]["type"="multipolygon"](${bb});
     way["waterway"~"^(river|stream|canal)$"](${bb});

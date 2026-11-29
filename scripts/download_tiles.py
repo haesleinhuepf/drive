@@ -30,7 +30,7 @@ ENDPOINTS = [
     "https://ovp.dresel.systems/api/interpreter",
 ]
 MAX_ATTEMPTS_PER_SERVER = 2
-REQUEST_TIMEOUT = 45  # seconds
+REQUEST_TIMEOUT = 20  # seconds
 
 MAPDATA = Path(__file__).resolve().parent.parent / "mapdata"
 
@@ -64,6 +64,7 @@ def overpass_query(south, west, north, east):
     bb = f"{south},{west},{north},{east}"
     return f"""[out:json][timeout:30];(
     way["highway"]["highway"!~"^(steps|proposed|construction|corridor|elevator)$"]["tunnel"!="yes"]({bb});
+    way["railway"~"^(tram|light_rail)$"]["tunnel"!="yes"]({bb});
     way["building"]({bb});
     relation["building"]["type"="multipolygon"]({bb});
     way["waterway"~"^(river|stream|canal)$"]({bb});

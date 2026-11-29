@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { Projection, geocode } from './geo.js';
 import { World, TILE } from './world.js';
 import { buildVehicle } from './actors.js';
-import { countCachedTiles, exportCachedTilesZip } from './tilecache.js';
+import { bodies } from './traffic.js';
+import { countCachedTiles, exportCachedTilesZip, clearCachedTiles } from './tilecache.js';
 import { logEvent } from './log.js';
 
 const $ = (id) => document.getElementById(id);
@@ -134,11 +135,24 @@ async function updateExportButton() {
     const n = await countCachedTiles();
     $('exportCache').textContent = `🗜 Export browser cache (${n})`;
     $('exportCache').disabled = n === 0;
+    $('clearCache').disabled = n === 0;
   } catch {
     $('exportCache').textContent = '🗜 Browser cache unavailable';
     $('exportCache').disabled = true;
+    $('clearCache').disabled = true;
   }
 }
+$('clearCache').addEventListener('click', async () => {
+  if (!confirm('Delete all map tiles stored in the browser cache?')) return;
+  $('clearCache').disabled = true;
+  try {
+    await clearCachedTiles();
+  } catch (e) {
+    console.warn('clear cache failed', e);
+  } finally {
+    updateExportButton();
+  }
+});
 updateExportButton();
 setInterval(updateExportButton, 5000);
 $('exportCache').addEventListener('click', async () => {
@@ -246,7 +260,7 @@ function recoverStuck(throttle) {
           world.hitsBuilding(x, z) || world.hitsBuilding(x + fx * 2.1, z + fz * 2.1) ||
           world.hitsBuilding(x - fx * 2.1, z - fz * 2.1) ||
           world.hitsObstacle(x, z, car.heading, 1) || world.hitsObstacle(x, z, car.heading, -1) ||
-          world.traffic.cars.some((other) => Math.hypot(other.x - x, other.z - z) < other.hl + 2.3)) continue;
+          world.traffic.cars.some((other) => bodies(other).some((o) => Math.hypot(o.x - x, o.z - z) < o.hl + 2.3))) continue;
       car.x = x; car.z = z;
       car.speed = car.vx = car.vz = car.spin = car.steer = 0;
       resetStuck();
