@@ -18,6 +18,29 @@ const SPAWN_PER_PASS = 12; // limits the work of one populate() call
 const POPULATE_INTERVAL = 0.25; // seconds between populate() calls
 export const PLAYER_SIZE = { hw: 0.9, hl: 2.1, mass: 1300 };
 
+function coinModel(value) {
+  const gold = value === 1000, diameter = VEHICLES.car.size[0] * (gold ? 0.6 : 0.4);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = gold ? '#e5b72d' : '#c7ced5';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.strokeStyle = gold ? '#926600' : '#69747f';
+  ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(64, 64, 57, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = gold ? '#694800' : '#46515c';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 53px sans-serif'; ctx.fillText('€', 64, 64);
+  ctx.font = 'bold 26px sans-serif'; ctx.fillText(String(value), 64, 96);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const edge = new THREE.MeshStandardMaterial({ color: gold ? 0xd5a62c : 0xb9c1ca, metalness: 0.6, roughness: 0.3 });
+  const face = new THREE.MeshStandardMaterial({ map: texture, metalness: 0.35, roughness: 0.4 });
+  const geometry = new THREE.CylinderGeometry(diameter / 2, diameter / 2, 0.12, 32);
+  geometry.rotateX(Math.PI / 2);
+  return { geometry, materials: [edge, face, face], radius: diameter / 2 };
+}
+
 // Driving direction(s), lane counts and rendered width of a road.
 export function roadLayout(tags, baseWidth) {
   let oneway = 0;
@@ -171,12 +194,16 @@ export class Traffic {
     this.ways = new Map();
     this.nodeWays = new Map();
     this.cars = [];
+    this.coins = [];
+    this.coinModels = { 500: coinModel(500), 1000: coinModel(1000) };
     this.player = { x: 0, z: 0 };
   }
 
   clear() {
     for (const car of this.cars) car.mesh.removeFromParent();
+    for (const coin of this.coins) coin.mesh.removeFromParent();
     this.cars = [];
+    this.coins = [];
     this.ways.clear();
     this.nodeWays.clear();
   }
@@ -376,6 +403,68 @@ export class Traffic {
         budget--;
       }
     }
+    this.populateCoins(player, cells);
+  }
+
+  populateCoins(player, cells) {
+    for (let i = this.coins.length - 1; i >= 0; i--) {
+      const coin = this.coins[i];
+      if (Math.hypot(coin.x - player.x, coin.z - player.z) <= DESPAWN_DIST) continue;
+      coin.mesh.removeFromParent();
+      this.coins.splice(i, 1);
+    }
+    let budget = Math.min(4, 50 - this.coins.length);
+    for (const c of [...cells.values()].sort(() => Math.random() - 0.5)) {
+      if (budget <= 0) break;
+      if (!c.spots.length) continue;
+      const { way, d } = c.spots[Math.floor(Math.random() * c.spots.length)];
+      const seed = (Math.random() * 0x7fffffff) | 0, [dir, lane] = this.spot(way, seed);
+      const path = way.path(dir, lane);
+      const p = sample(path, (dir > 0 ? d / way.length : 1 - d / way.length) * path.length);
+      if (Math.hypot(p.x - player.x, p.z - player.z) < SPAWN_MIN_DIST ||
+          Math.hypot(p.x - player.x, p.z - player.z) > SPAWN_MAX_DIST ||
+          this.coins.some((coin) => Math.hypot(coin.x - p.x, coin.z - p.z) < 30)) continue;
+      const value = hash(seed + 11) < 0.5 ? 500 : 1000, model = this.coinModels[value];
+      const mesh = new THREE.Mesh(model.geometry, model.materials);
+      this.group.add(mesh);
+      this.coins.push({ x: p.x, z: p.z, value, radius: model.radius, mesh, phase: hash(seed + 13) * Math.PI * 2 });
+      budget--;
+    }
+  }
+
+  updateCoins(dt, player, previous, heightAt) {
+    const collected = [];
+    const fx = -Math.sin(player.heading), fz = -Math.cos(player.heading);
+    for (let i = this.coins.length - 1; i >= 0; i--) {
+      const coin = this.coins[i];
+      // Test the swept car footprint so a fast car cannot pass through a coin between frames.
+      const local = (p) => {
+        const dx = p.x - coin.x, dz = p.z - coin.z;
+        return [dx * -fz + dz * fx, dx * fx + dz * fz];
+      };
+      const a = local(previous), b = local(player);
+      let enter = 0, exit = 1;
+      for (const [j, limit] of [[0, PLAYER_SIZE.hw + coin.radius], [1, PLAYER_SIZE.hl + coin.radius]]) {
+        const delta = b[j] - a[j];
+        if (Math.abs(delta) < 1e-8) {
+          if (Math.abs(a[j]) > limit) { enter = 1; exit = 0; break; }
+        } else {
+          const t1 = (-limit - a[j]) / delta, t2 = (limit - a[j]) / delta;
+          enter = Math.max(enter, Math.min(t1, t2));
+          exit = Math.min(exit, Math.max(t1, t2));
+        }
+      }
+      if (enter <= exit) {
+        collected.push(coin.value);
+        coin.mesh.removeFromParent();
+        this.coins.splice(i, 1);
+        continue;
+      }
+      coin.phase += dt * 2;
+      coin.mesh.position.set(coin.x, heightAt(coin.x, coin.z) + coin.radius + 0.5 + Math.sin(coin.phase) * 0.15, coin.z);
+      coin.mesh.rotation.y += dt * 1.8;
+    }
+    return collected;
   }
 
   pose(car) { return car.turn ? sample(car.turn.path, car.turn.t) : sample(car.path, car.s); }
@@ -506,7 +595,7 @@ export class Traffic {
 
   // Collision of the player's car with traffic: impulse exchange, then both slide to a stop.
   // `p` needs x, z, heading, speed, vx, vz, spin. Returns true on impact.
-  collidePlayer(p) {
+  collidePlayer(p, onImpact) {
     let hit = false;
     for (const car of this.cars) {
       if (Math.abs(car.x - p.x) > car.hl + 3 || Math.abs(car.z - p.z) > car.hl + 3) continue;
@@ -514,6 +603,7 @@ export class Traffic {
       const o = overlap(a, b);
       if (!o) continue;
       hit = true;
+      if (onImpact) onImpact(car);
       const [nx, nz] = o.n, m1 = PLAYER_SIZE.mass, m2 = car.mass;
       const v1 = [a.f[0] * p.speed + p.vx, a.f[1] * p.speed + p.vz];
       const v2 = car.crash ? [car.crash.vx, car.crash.vz] : [b.f[0] * car.speed, b.f[1] * car.speed];

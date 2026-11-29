@@ -1375,10 +1375,10 @@ export class World {
   }
 
   // Trees and street lamps are obstacles for the player's car.
-  addObstacle(tile, x, z) {
+  addObstacle(tile, x, z, kind = 'tree') {
     const cell = `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
     if (!tile.treeGrid.has(cell)) tile.treeGrid.set(cell, []);
-    tile.treeGrid.get(cell).push([x, z]);
+    tile.treeGrid.get(cell).push([x, z, kind]);
   }
 
   addTrees(tile, treePos) {
@@ -1425,7 +1425,7 @@ export class World {
     body.frustumCulled = glass.frustumCulled = false;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     lampPos.forEach((l, i) => {
-      this.addObstacle(tile, l.x, l.z);
+      this.addObstacle(tile, l.x, l.z, 'lamp');
       q.setFromAxisAngle(up, l.yaw);
       p.set(l.x, H(l.x, l.z) + l.y, l.z);
       m.compose(p, q, one);
@@ -1442,7 +1442,7 @@ export class World {
       for (const b of tile.buildings) {
         const bb = b.bbox;
         if (x < bb[0] || x > bb[2] || z < bb[1] || z > bb[3]) continue;
-        if (pointInPolygon(x, z, b.poly) && !b.holes.some((h) => pointInPolygon(x, z, h))) return true;
+        if (pointInPolygon(x, z, b.poly) && !b.holes.some((h) => pointInPolygon(x, z, h))) return b;
       }
       return false;
     };
@@ -1457,24 +1457,25 @@ export class World {
       const dx = ox - x, dz = oz - z, f = dx * fx + dz * fz, l = dx * -fz + dz * fx;
       return Math.abs(l) < PLAYER_SIZE.hw + r && Math.abs(f) < PLAYER_SIZE.hl + r && f * dir > 0.3;
     };
-    for (let cx = Math.floor((x - 3) / 8); cx <= Math.floor((x + 3) / 8); cx++) {
-      for (let cz = Math.floor((z - 3) / 8); cz <= Math.floor((z + 3) / 8); cz++) {
-        const trees = this.tileAt(cx * 8 + 4, cz * 8 + 4)?.treeGrid.get(`${cx},${cz}`);
-        if (trees && trees.some(([tx, tz]) => test(tx, tz, 0.35))) return true;
-      }
-    }
     for (const tile of this.tiles.values()) {
       if (Math.abs(tile.cx - x) > TILE || Math.abs(tile.cz - z) > TILE) continue;
       for (const a of tile.actors) {
         const p = a.mesh.position;
-        if (Math.abs(p.x - x) < 4 && Math.abs(p.z - z) < 4 && test(p.x, p.z, 0.3)) return true;
+        if (Math.abs(p.x - x) < 4 && Math.abs(p.z - z) < 4 && test(p.x, p.z, 0.3)) return { kind: 'pedestrian', object: a };
+      }
+    }
+    for (let cx = Math.floor((x - 3) / 8); cx <= Math.floor((x + 3) / 8); cx++) {
+      for (let cz = Math.floor((z - 3) / 8); cz <= Math.floor((z + 3) / 8); cz++) {
+        const trees = this.tileAt(cx * 8 + 4, cz * 8 + 4)?.treeGrid.get(`${cx},${cz}`);
+        const hit = trees?.find(([tx, tz]) => test(tx, tz, 0.35));
+        if (hit) return { kind: hit[2], object: hit };
       }
     }
     return false;
   }
 
   // Player vs. traffic collision (see Traffic.collidePlayer).
-  collideTraffic(car) { return this.traffic.collidePlayer(car); }
+  collideTraffic(car, onImpact) { return this.traffic.collidePlayer(car, onImpact); }
 
   isOnRoad(x, z) {
     for (const tile of this.tiles.values()) {
