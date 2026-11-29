@@ -64,6 +64,7 @@ def overpass_query(south, west, north, east):
     bb = f"{south},{west},{north},{east}"
     return f"""[out:json][timeout:30];(
     way["highway"]["highway"!~"^(steps|proposed|construction|corridor|elevator)$"]["tunnel"!="yes"]({bb});
+    way["railway"="tram"]["tunnel"!="yes"]({bb});
     way["building"]({bb});
     relation["building"]["type"="multipolygon"]({bb});
     way["waterway"~"^(river|stream|canal)$"]({bb});
