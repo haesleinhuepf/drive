@@ -112,6 +112,7 @@ function clearTouch() {
   touch.pointer = null; touch.x = 0; touch.y = 0;
   viewTouch.pointer = null;
   $('touchStick').style.transform = '';
+  $('touch').classList.remove('visible');
 }
 window.addEventListener('keydown', (e) => {
   if (!dialog.classList.contains('hidden')) { if (e.key === 'Escape') closeDialog(); return; }
@@ -182,48 +183,49 @@ $('placeForm').addEventListener('submit', async (e) => {
 });
 
 // ---------- touch controls ----------
+// Touches on the left half of the screen spawn a joystick centred at the touch
+// position; touches on the right half (and mouse drags anywhere) rotate the view.
 const touchPad = $('touch');
-// The joystick stays hidden until the user touches the screen for the first time.
-window.addEventListener('pointerdown', function showTouchPad(e) {
-  if (e.pointerType !== 'touch') return;
-  touchPad.classList.add('visible');
-  window.removeEventListener('pointerdown', showTouchPad, true);
-}, true);
-touchPad.addEventListener('pointerdown', (e) => {
-  if (touch.pointer !== null) return;
-  e.preventDefault();
-  touch.pointer = e.pointerId; touch.startX = e.clientX; touch.startY = e.clientY;
-  touchPad.setPointerCapture(e.pointerId);
-});
-touchPad.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== touch.pointer) return;
-  const radius = touchPad.clientWidth / 2;
-  const dx = (e.clientX - touch.startX) / radius, dy = (e.clientY - touch.startY) / radius;
-  const scale = Math.max(1, Math.hypot(dx, dy));
-  touch.x = dx / scale; touch.y = dy / scale;
-  $('touchStick').style.transform = `translate(${touch.x * radius}px, ${touch.y * radius}px)`;
-});
-for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  touchPad.addEventListener(event, (e) => {
-    if (e.pointerId !== touch.pointer) return;
-    touch.pointer = null; touch.x = 0; touch.y = 0;
-    $('touchStick').style.transform = '';
-  });
+function releaseJoystick() {
+  touch.pointer = null; touch.x = 0; touch.y = 0;
+  $('touchStick').style.transform = '';
+  touchPad.classList.remove('visible');
 }
 canvas.addEventListener('pointerdown', (e) => {
-  if (viewTouch.pointer !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.pointerType === 'touch' && e.clientX < window.innerWidth / 2) {
+    if (touch.pointer !== null) return;
+    e.preventDefault();
+    touch.pointer = e.pointerId; touch.startX = e.clientX; touch.startY = e.clientY;
+    touchPad.style.left = `${e.clientX}px`; touchPad.style.top = `${e.clientY}px`;
+    touchPad.classList.add('visible');
+    canvas.setPointerCapture(e.pointerId);
+    return;
+  }
+  if (viewTouch.pointer !== null) return;
   e.preventDefault();
   viewTouch.pointer = e.pointerId; viewTouch.x = e.clientX; viewTouch.y = e.clientY;
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId === touch.pointer) {
+    const radius = touchPad.clientWidth / 2;
+    const dx = (e.clientX - touch.startX) / radius, dy = (e.clientY - touch.startY) / radius;
+    const scale = Math.max(1, Math.hypot(dx, dy));
+    touch.x = dx / scale; touch.y = dy / scale;
+    $('touchStick').style.transform = `translate(${touch.x * radius}px, ${touch.y * radius}px)`;
+    return;
+  }
   if (e.pointerId !== viewTouch.pointer) return;
   viewTouch.yaw = THREE.MathUtils.euclideanModulo(viewTouch.yaw - (e.clientX - viewTouch.x) * 0.008 + Math.PI, 2 * Math.PI) - Math.PI;
   viewTouch.pitch = THREE.MathUtils.clamp(viewTouch.pitch + (e.clientY - viewTouch.y) * 0.008, -0.7, 1.1);
   viewTouch.x = e.clientX; viewTouch.y = e.clientY;
 });
 for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  canvas.addEventListener(event, (e) => { if (e.pointerId === viewTouch.pointer) viewTouch.pointer = null; });
+  canvas.addEventListener(event, (e) => {
+    if (e.pointerId === touch.pointer) releaseJoystick();
+    if (e.pointerId === viewTouch.pointer) viewTouch.pointer = null;
+  });
 }
 touchPad.addEventListener('contextmenu', (e) => e.preventDefault());
 
