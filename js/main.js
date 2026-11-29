@@ -3,6 +3,7 @@ import { Projection, geocode } from './geo.js';
 import { World, TILE } from './world.js';
 import { buildVehicle } from './actors.js';
 import { countCachedTiles, exportCachedTilesZip } from './tilecache.js';
+import { logEvent } from './log.js';
 
 const $ = (id) => document.getElementById(id);
 const COARSE = window.matchMedia('(pointer: coarse)').matches;
@@ -62,6 +63,26 @@ const turn = { left: 0, right: 0, idle: 0 }; // accumulated heading change of th
 let pendingSnap = true;
 let arrival = { wait: 0, elapsed: 0 };
 const stuck = { x: 0, z: 0, time: 0 };
+let money = 0;
+const lastImpact = new Map();
+let contacts = new Set(), frameContacts = new Set();
+
+function changeMoney(amount, kind, reason) {
+  money += amount;
+  $('money').textContent = `${money.toLocaleString()} €`;
+  logEvent(`${amount > 0 ? '+' : '−'}${Math.abs(amount).toLocaleString()} € · ${reason}`, kind);
+}
+
+function impact(key, amount, reason) {
+  if (frameContacts.has(key)) return;
+  frameContacts.add(key);
+  if (contacts.has(key)) return;
+  const now = performance.now();
+  if (now - (lastImpact.get(key) ?? -Infinity) < 1000) return;
+  for (const [k, t] of lastImpact) if (now - t >= 1000) lastImpact.delete(k);
+  lastImpact.set(key, now);
+  changeMoney(-amount, 'err', reason);
+}
 
 function placeCar(x, z, heading) {
   car.x = x; car.z = z; car.heading = heading; car.speed = 0; car.steer = 0; car.pitch = 0;
@@ -72,6 +93,8 @@ function placeCar(x, z, heading) {
 function goTo(place) {
   proj = new Projection(place.lat, place.lon);
   world.reset(proj);
+  lastImpact.clear();
+  contacts.clear();
   placeCar(0, 0, 0);
   viewTouch.yaw = 0; viewTouch.pitch = 0;
   pendingSnap = true;
@@ -231,6 +254,7 @@ function recoverStuck(throttle) {
 }
 
 function simulate(dt) {
+  frameContacts = new Set();
   const turbo = keys.has('ShiftLeft') || keys.has('ShiftRight');
   const fwd = keys.has('KeyW') || keys.has('ArrowUp');
   const back = keys.has('KeyS') || keys.has('ArrowDown');
@@ -262,19 +286,28 @@ function simulate(dt) {
   const nx = car.x + fx * car.speed * dt, nz = car.z + fz * car.speed * dt;
   const frontHit = world.hitsBuilding(nx + fx * 2.1, nz + fz * 2.1);
   const rearHit = world.hitsBuilding(nx - fx * 2.1, nz - fz * 2.1);
+  const obstacle = world.hitsObstacle(nx, nz, car.heading, Math.sign(car.speed));
   // trees and pedestrians stop the car just like houses
-  if (frontHit || rearHit || world.hitsObstacle(nx, nz, car.heading, Math.sign(car.speed))) car.speed *= -0.25;
+  if (frontHit || rearHit || obstacle) {
+    if (frontHit) impact(frontHit, 500, 'House');
+    if (rearHit) impact(rearHit, 500, 'House');
+    if (obstacle?.kind === 'tree') impact(obstacle.object, 500, 'Tree');
+    if (obstacle?.kind === 'pedestrian') impact(obstacle.object, 5000, 'Pedestrian');
+    car.speed *= -0.25;
+  }
   else { car.x = nx; car.z = nz; }
   // sliding after hitting another vehicle
   const slide = Math.hypot(car.vx, car.vz);
   if (slide > 0) {
     const sx = car.x + car.vx * dt, sz = car.z + car.vz * dt;
-    if (world.hitsBuilding(sx, sz)) car.vx = car.vz = 0;
+    const slideHit = world.hitsBuilding(sx, sz);
+    if (slideHit) { impact(slideHit, 500, 'House'); car.vx = car.vz = 0; }
     else { car.x = sx; car.z = sz; }
     const k = Math.max(0, slide - 7 * dt) / slide;
     car.vx *= k; car.vz *= k;
   }
-  world.collideTraffic(car);
+  world.collideTraffic(car, (other) => impact(other, 1000, 'Car'));
+  contacts = frameContacts;
   if (Math.abs(throttle) <= 0.1 || keys.has('Space') || Math.hypot(car.x - stuck.x, car.z - stuck.z) >= 1) resetStuck();
   else if ((stuck.time += dt) >= 1) { recoverStuck(throttle); stuck.time = 0; }
   const hf = world.heightAt(car.x + fx * 2.1, car.z + fz * 2.1), hb = world.heightAt(car.x - fx * 2.1, car.z - fz * 2.1);
@@ -513,6 +546,7 @@ function frame(now) {
     return;
   }
   if (pendingSnap) snapToRoad();
+  const previous = { x: car.x, z: car.z };
   if (arrival) {
     car.y = world.heightAt(car.x, car.z);
     if (pendingSnap && arrival.wait < 3) arrival.wait += frameTime;
@@ -526,6 +560,9 @@ function frame(now) {
     }
   }
   world.update(car, car.x, car.z, dt);
+  for (const value of world.traffic.updateCoins(dt, car, previous, (x, z) => world.heightAt(x, z))) {
+    changeMoney(value, value === 500 ? 'silver' : 'gold', 'Coin');
+  }
   if (now - lastMap >= 250) { drawMap(); lastMap = now; }
 
   carMesh.position.set(car.x, car.y, car.z);

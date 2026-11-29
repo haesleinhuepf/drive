@@ -2,6 +2,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 #view { display: block; width: 100vw; height: 100vh; }
 #hud { position: fixed; top: 12px; left: 12px; background: rgba(0,0,0,.55); padding: 10px 14px; border-radius: 8px; }
 #speed { font-size: 32px; font-weight: 700; }
+#money { font-size: 20px; font-weight: 700; }
 #status { font-size: 9px; opacity: .7; white-space: pre-line; }
 #status:empty { display: none; }
 #log { font-size: 9px; max-width: 360px; }
@@ -9,6 +10,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 #log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .8s; }
 #log .log-ok { color: #6ee36e; }
 #log .log-err { color: #ff6b6b; }
+#log .log-silver { color: #e0e5eb; }
+#log .log-gold { color: #ffd54a; }
 #log .log-info { color: #ddd; opacity: .8; }
 #log .fade { opacity: 0; }
 #bottomBar { position: fixed; left: 0; right: 0; bottom: 0; height: 22px; z-index: 11; display: flex; align-items: center; gap: 16px; padding: 0 10px; background: #000; font-size: 11px; line-height: 22px; white-space: nowrap; }

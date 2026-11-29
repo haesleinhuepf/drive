@@ -38,6 +38,9 @@ Drag elsewhere on the driving view to look around; the camera smoothly returns t
 A place can also be given in the URL: `?lat=48.8584&lon=2.2945`.
 On startup and after changing places, the camera descends from an overhead map view; driving controls become active after landing.
 
+Collect silver €500 and gold €1,000 coins on the streets to earn money. Hitting a house or tree costs €500,
+another vehicle costs €1,000, and a pedestrian costs €5,000. Your balance and recent changes appear below the speed.
+
 ## Rendering
 
 * The world is streamed in tiles of 600 m around (and ahead of) the car; the map is unlimited.
