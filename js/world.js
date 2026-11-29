@@ -1042,6 +1042,11 @@ export class World {
         tile.mapFeatures.push({ id: el.id, pts, tags });
       }
 
+      if (tags.railway === 'tram' && tags.tunnel !== 'yes') {
+        const way = this.traffic.addWay(el, pts, tags, roadLayout(tags, 2.4));
+        if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); }
+      }
+
       if (tags.building) {
         if (!own(pts[0][0], pts[0][1]) || pts.length < 4) continue;
         this.addBuilding(tile, tags, pts, [], geoSeed(el.geometry), wallsMb, roofsMb);
@@ -1061,7 +1066,7 @@ export class World {
         if (crossing) crossings.push({ pts, tags, lift });
         // crossings lie just below the carriageway, so only their parts outside the road show
         addRibbon(roadsMb, pts, width, (crossing ? 0.045 : 0.06) + lift, color);
-        if (!foot) {
+        if (!foot && tags.railway !== 'tram') {
           const way = this.traffic.addWay(el, pts, tags, layout);
           if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); }
           roadIndex.addPath(dedupe(pts), width / 2, el.id);

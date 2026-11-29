@@ -48,8 +48,9 @@ export function roadLayout(tags, baseWidth) {
   if (o === 'yes' || o === 'true' || o === '1') oneway = 1;
   else if (o === '-1' || o === 'reverse') oneway = -1;
   else if (o !== 'no' && (/^(roundabout|circular)$/.test(tags.junction) || /^motorway/.test(tags.highway))) oneway = 1;
-  const tagged = parseInt(tags.lanes, 10);
-  let width = parseFloat(tags.width) > 0 ? Math.min(parseFloat(tags.width), 30) : baseWidth;
+  const tram = tags.railway === 'tram';
+  const tagged = tram ? 0 : parseInt(tags.lanes, 10);
+  let width = tram ? 2.4 : parseFloat(tags.width) > 0 ? Math.min(parseFloat(tags.width), 30) : baseWidth;
   if (!(parseFloat(tags.width) > 0) && tagged > 0) width = Math.min(30, Math.max(width, tagged * 2.8));
   let total = tagged > 0 ? Math.min(tagged, 8) : oneway ? (width >= 9 ? 2 : 1) : width >= 12 ? 4 : 2;
   let fwd, bwd;
@@ -137,6 +138,7 @@ function curve(a, b) {
 class Way {
   constructor(id, pts, nodes, tags, layout) {
     Object.assign(this, { id, pts, nodes, layout, refs: 1, paths: new Map() });
+    this.tram = tags.railway === 'tram';
     this.service = /^(service|track|living_street)$/.test(tags.highway);
     this.length = withLengths(pts).length;
     this.laneWidth = laneWidth(layout);
@@ -148,7 +150,7 @@ class Way {
     if (!this.paths.has(key)) {
       const { fwd, bwd } = this.layout, w = this.laneWidth;
       const offset = ((fwd + bwd) * w) / 2 - this.lanes(dir) * w + (k + 0.5) * w;
-      this.paths.set(key, makePath(dir > 0 ? this.pts : this.pts.slice().reverse(), offset));
+      this.paths.set(key, makePath(dir > 0 ? this.pts : this.pts.slice().reverse(), this.tram ? 0 : offset));
     }
     return this.paths.get(key);
   }
@@ -256,6 +258,7 @@ export class Traffic {
     const options = [];
     for (const id of this.nodeWays.get(way.nodes[endIdx]) || []) {
       const w = this.ways.get(id), m = w.nodes.length;
+      if (w.tram !== way.tram) continue;
       for (let i = 0; i < m; i++) {
         if (w.nodes[i] !== way.nodes[endIdx]) continue;
         for (const d of [1, -1]) {
@@ -289,17 +292,19 @@ export class Traffic {
 
   valid(lane) { return lane && this.ways.get(lane.way.id) === lane.way; }
 
-  makeCar(seed) {
+  makeCar(seed, tram = false) {
     const choice = hash(seed + 9);
-    let type = 'car', color = [0x435d70, 0x77716a, 0x52654d, 0x9b3d34, 0xd4d0c8][Math.floor(hash(seed + 11) * 5)];
-    if (choice >= 0.99) { type = 'taxi'; color = 0xffd72e; }
-    else if (choice >= 0.95) { type = 'doubleCoach'; color = hash(seed + 13) < 0.5 ? 0x1767b1 : 0xb52832; }
-    else if (choice >= 0.89) { type = 'singleCoach'; color = 0xf0c72f; }
-    else if (choice >= 0.78) { type = 'truck'; color = 0xbab9b1; }
+    let type = tram ? 'tram' : 'car', color = tram ? 0xf0c72f : [0x435d70, 0x77716a, 0x52654d, 0x9b3d34, 0xd4d0c8][Math.floor(hash(seed + 11) * 5)];
+    if (!tram) {
+      if (choice >= 0.99) { type = 'taxi'; color = 0xffd72e; }
+      else if (choice >= 0.95) { type = 'doubleCoach'; color = hash(seed + 13) < 0.5 ? 0x1767b1 : 0xb52832; }
+      else if (choice >= 0.89) { type = 'singleCoach'; color = 0xf0c72f; }
+      else if (choice >= 0.78) { type = 'truck'; color = 0xbab9b1; }
+    }
     const { size, mass } = VEHICLES[type];
     return {
       id: this.nextId = (this.nextId || 0) + 1, mesh: buildVehicle(type, color), type, hw: size[0] / 2, hl: size[2] / 2, mass,
-      cruise: (type === 'truck' || type.includes('Coach') ? 7 : 9) + hash(seed + 15) * 7, speed: 0,
+      cruise: (type === 'truck' || type.includes('Coach') ? 7 : type === 'tram' ? 8 : 9) + hash(seed + 15) * (type === 'tram' ? 5 : 7), speed: 0,
       x: 0, z: 0, heading: 0, crash: null,
     };
   }
@@ -389,7 +394,7 @@ export class Traffic {
       const want = Math.floor(c.target + hash(c.key)) - c.cars;
       for (let n = 0, tries = 0; n < want && tries < want * 4 && c.spots.length && budget > 0; tries++) {
         const { way, d } = c.spots[Math.floor(Math.random() * c.spots.length)];
-        const seed = (Math.random() * 0x7fffffff) | 0, car = this.makeCar(seed), [dir, k] = this.spot(way, seed);
+        const seed = (Math.random() * 0x7fffffff) | 0, car = this.makeCar(seed, way.tram), [dir, k] = this.spot(way, seed);
         const t = dir > 0 ? d / way.length : 1 - d / way.length;
         const free = (p) => {
           const dist = Math.hypot(p.x - px, p.z - pz);
