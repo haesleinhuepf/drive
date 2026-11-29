@@ -5,7 +5,7 @@ Streets, houses, trees, parks and water are generated on the fly from [OpenStree
 (loaded client-side via the Overpass API) and rendered with [three.js](https://threejs.org).
 You start in the inner city of Leipzig, Germany, but you can drive anywhere on earth.
 
-![Screenshot](docs/screenshot.png)
+![Screenshot](docs/teaser.gif)
 
 ## Play
 
@@ -84,5 +84,11 @@ The full-screen map shows the tiles loaded so far without requesting more data. 
 
 ## Credits
 
-Map dat in the [mapdata](mapdata) folder © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors licensed [ODBL](https://opendatacommons.org/licenses/odbl/), geocoding by Nominatim,
+Map data in the [mapdata](mapdata) folder © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors licensed [ODBL](https://opendatacommons.org/licenses/odbl/), geocoding by Nominatim,
 rendering by [three.js](https://threejs.org) (MIT, bundled in `vendor/`).
+
+
+## Contributing
+
+Contributions are welcome! Please feel free to submit a Pull Request. Note: Large parts of the code in this repository were vibe-coded using GitHub Copilot and Claude's Plugin in Visual Studio Code. When modifying code here, consider using a similar tool.
+
