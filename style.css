@@ -36,8 +36,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 #minimap.fullscreen #mapHelp { display: block; }
 #mapHelp .touchHelp { display: none; }
 #changePlace { position: fixed; top: 12px; right: 12px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
-#exportCache { position: fixed; top: 56px; right: 12px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
-#exportCache:disabled { opacity: .55; cursor: default; }
+#cacheButtons { position: fixed; top: 56px; right: 12px; display: flex; gap: 8px; }
+#cacheButtons button { padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
+#cacheButtons button:disabled { opacity: .55; cursor: default; }
+#clearCache { background: #c0392b; }
 #dialog { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; }
 #dialog.hidden { display: none; }
 #placeForm { background: #20252c; padding: 20px; border-radius: 10px; width: min(460px, 90vw); }

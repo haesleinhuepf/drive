@@ -48,7 +48,7 @@ export function roadLayout(tags, baseWidth) {
   if (o === 'yes' || o === 'true' || o === '1') oneway = 1;
   else if (o === '-1' || o === 'reverse') oneway = -1;
   else if (o !== 'no' && (/^(roundabout|circular)$/.test(tags.junction) || /^motorway/.test(tags.highway))) oneway = 1;
-  const tram = tags.railway === 'tram';
+  const tram = /^(tram|light_rail)$/.test(tags.railway);
   const tagged = tram ? 0 : parseInt(tags.lanes, 10);
   let width = tram ? 2.4 : parseFloat(tags.width) > 0 ? Math.min(parseFloat(tags.width), 30) : baseWidth;
   if (!(parseFloat(tags.width) > 0) && tagged > 0) width = Math.min(30, Math.max(width, tagged * 2.8));
@@ -138,7 +138,7 @@ function curve(a, b) {
 class Way {
   constructor(id, pts, nodes, tags, layout) {
     Object.assign(this, { id, pts, nodes, layout, refs: 1, paths: new Map() });
-    this.tram = tags.railway === 'tram';
+    this.tram = /^(tram|light_rail)$/.test(tags.railway);
     this.service = /^(service|track|living_street)$/.test(tags.highway);
     this.length = withLengths(pts).length;
     this.laneWidth = laneWidth(layout);
@@ -258,7 +258,7 @@ export class Traffic {
     const options = [];
     for (const id of this.nodeWays.get(way.nodes[endIdx]) || []) {
       const w = this.ways.get(id), m = w.nodes.length;
-      if (w.tram !== way.tram) continue;
+      if (w.tram !== (car.type === 'tram')) continue; // trams only on tram/light_rail tracks, road vehicles never
       for (let i = 0; i < m; i++) {
         if (w.nodes[i] !== way.nodes[endIdx]) continue;
         for (const d of [1, -1]) {

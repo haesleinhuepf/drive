@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Projection, geocode } from './geo.js';
 import { World, TILE } from './world.js';
 import { buildVehicle } from './actors.js';
-import { countCachedTiles, exportCachedTilesZip } from './tilecache.js';
+import { countCachedTiles, exportCachedTilesZip, clearCachedTiles } from './tilecache.js';
 import { logEvent } from './log.js';
 
 const $ = (id) => document.getElementById(id);
@@ -134,11 +134,24 @@ async function updateExportButton() {
     const n = await countCachedTiles();
     $('exportCache').textContent = `🗜 Export browser cache (${n})`;
     $('exportCache').disabled = n === 0;
+    $('clearCache').disabled = n === 0;
   } catch {
     $('exportCache').textContent = '🗜 Browser cache unavailable';
     $('exportCache').disabled = true;
+    $('clearCache').disabled = true;
   }
 }
+$('clearCache').addEventListener('click', async () => {
+  if (!confirm('Delete all map tiles stored in the browser cache?')) return;
+  $('clearCache').disabled = true;
+  try {
+    await clearCachedTiles();
+  } catch (e) {
+    console.warn('clear cache failed', e);
+  } finally {
+    updateExportButton();
+  }
+});
 updateExportButton();
 setInterval(updateExportButton, 5000);
 $('exportCache').addEventListener('click', async () => {
