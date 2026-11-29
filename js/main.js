@@ -367,7 +367,9 @@ function resizeMap() {
 function toggleMap() {
   mapOpen = !mapOpen;
   keys.clear();
+  clearTouch();
   mapDrag = null;
+  mapPointers.clear();
   if (mapOpen) {
     mapCenter = { x: car.x, z: car.z };
     mapScale = 220 / 400;
@@ -392,20 +394,58 @@ map.addEventListener('wheel', (e) => {
   mapScale = scale;
   drawMap();
 }, { passive: false });
+// Pointer handling: mouse drag pans the full map; on touch, one finger pans,
+// two fingers pinch-zoom, and a double tap opens (minimap) or closes (full map).
+const mapPointers = new Map();
+let mapTap = null;      // the touch currently down, if it may still be a tap
+let lastMapTap = null;  // the last completed tap, for double-tap detection
+function mapGesture() {
+  const points = [...mapPointers.values()];
+  if (points.length === 1) return { x: points[0].x, y: points[0].y, dist: 0 };
+  const [a, b] = points;
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, dist: Math.hypot(a.x - b.x, a.y - b.y) };
+}
 map.addEventListener('pointerdown', (e) => {
-  if (!mapOpen || e.button !== 0) return;
-  mapDrag = { x: e.clientX, y: e.clientY };
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.pointerType === 'touch') {
+    e.preventDefault();
+    if (lastMapTap && mapPointers.size === 0 && e.timeStamp - lastMapTap.time < 350 &&
+        Math.hypot(e.clientX - lastMapTap.x, e.clientY - lastMapTap.y) < 40) {
+      lastMapTap = mapTap = null;
+      toggleMap();
+      return;
+    }
+    mapTap = mapPointers.size === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, time: e.timeStamp } : null;
+  }
+  if (!mapOpen || mapPointers.size >= 2) return;
+  mapPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  mapDrag = mapGesture();
   map.setPointerCapture(e.pointerId);
 });
 map.addEventListener('pointermove', (e) => {
-  if (!mapOpen || !mapDrag) return;
-  mapCenter.x -= (e.clientX - mapDrag.x) / mapScale;
-  mapCenter.z -= (e.clientY - mapDrag.y) / mapScale;
-  mapDrag = { x: e.clientX, y: e.clientY };
+  if (mapTap && mapTap.id === e.pointerId && Math.hypot(e.clientX - mapTap.x, e.clientY - mapTap.y) > 12) mapTap = null;
+  if (!mapOpen || !mapPointers.has(e.pointerId)) return;
+  mapPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const g = mapGesture();
+  const rect = map.getBoundingClientRect();
+  const cx = rect.left + map.width / 2, cy = rect.top + map.height / 2;
+  const scale = mapDrag.dist > 0 && g.dist > 0
+    ? Math.max(0.05, Math.min(4, mapScale * g.dist / mapDrag.dist)) : mapScale;
+  // keep the world point under the previous gesture centre under the new one
+  mapCenter.x += (mapDrag.x - cx) / mapScale - (g.x - cx) / scale;
+  mapCenter.z += (mapDrag.y - cy) / mapScale - (g.y - cy) / scale;
+  mapScale = scale;
+  mapDrag = g;
   drawMap();
 });
 for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  map.addEventListener(event, () => { mapDrag = null; });
+  map.addEventListener(event, (e) => {
+    if (event === 'pointerup' && mapTap && mapTap.id === e.pointerId && e.timeStamp - mapTap.time < 300)
+      lastMapTap = { x: e.clientX, y: e.clientY, time: e.timeStamp };
+    if (mapTap && mapTap.id === e.pointerId) mapTap = null;
+    if (!mapPointers.delete(e.pointerId)) return;
+    mapDrag = mapPointers.size ? mapGesture() : null;
+  });
 }
 
 // full map only: outline each loaded tile and label it with its mapdata filename

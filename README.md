@@ -80,7 +80,7 @@ Tiles are looked up in three levels:
 
 The circular minimap is north-up and follows the car. Its indicator shows the current tile's source: green for `mapdata/`, blue for the browser cache, and red for OpenStreetMap via Overpass. Gray means the tile is not yet loaded. The location label shows the nearest street and the current latitude and longitude.
 
-The full-screen map shows the tiles loaded so far without requesting more data. Drag to pan and use the mouse wheel to zoom; driving is paused until you press `M` again. Requests already in progress may finish while the map is open.
+The full-screen map shows the tiles loaded so far without requesting more data. Drag to pan and use the mouse wheel to zoom; driving is paused until you press `M` again. On touch screens, double-tap the minimap to open the full-screen map, drag with one finger to pan, pinch with two fingers to zoom, and double-tap again to return to driving. Requests already in progress may finish while the map is open.
 
 ## Credits
 

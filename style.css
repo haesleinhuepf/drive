@@ -33,6 +33,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 #minimap.fullscreen #map:active { cursor: grabbing; }
 #minimap.fullscreen #mapSource { display: none; }
 #minimap.fullscreen #mapHelp { display: block; }
+#mapHelp .touchHelp { display: none; }
 #changePlace { position: fixed; top: 12px; right: 12px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
 #exportCache { position: fixed; top: 56px; right: 12px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
 #exportCache:disabled { opacity: .55; cursor: default; }
@@ -53,7 +54,10 @@ html, body { touch-action: none; -webkit-user-select: none; user-select: none; }
 #touch.visible { display: block; }
 @media (pointer: coarse) {
   #help { display: none; }
-  #minimap { width: 160px; height: 160px; }
+  #minimap { width: 160px; height: 160px; pointer-events: auto; }
+  #map { touch-action: none; }
+  #mapHelp .mouseHelp { display: none; }
+  #mapHelp .touchHelp { display: inline; }
   #location { text-align: left; }
   #changePlace { padding: 8px 10px; }
 }
