@@ -3,6 +3,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 #hud { position: fixed; top: 12px; left: 12px; background: rgba(0,0,0,.55); padding: 10px 14px; border-radius: 8px; }
 #speed { font-size: 32px; font-weight: 700; }
 #money { font-size: 20px; font-weight: 700; }
+#fps { font-size: 11px; opacity: .8; font-variant-numeric: tabular-nums; }
 #status { font-size: 9px; opacity: .7; white-space: pre-line; }
 #status:empty { display: none; }
 #log { font-size: 9px; max-width: 360px; }

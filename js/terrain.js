@@ -62,6 +62,20 @@ export class Terrain {
     await Promise.all(jobs);
   }
 
+  // Frees elevation tiles that are not the one under (x, z) or one of its 8 neighbours.
+  // An elevation tile is several km wide, far more than the map tiles kept around the player.
+  prune(x, z) {
+    const g = this.proj.toGeo(x, z);
+    const [wx, wy] = worldPx(g.lat, g.lon);
+    const cx = Math.floor(wx / SIZE), cy = Math.floor(wy / SIZE);
+    if (cx === this.pruneX && cy === this.pruneY) return;
+    this.pruneX = cx; this.pruneY = cy;
+    for (const key of this.tiles.keys()) {
+      const [tx, ty] = key.split(',').map(Number);
+      if (Math.abs(tx - cx) > 1 || Math.abs(ty - cy) > 1) this.tiles.delete(key);
+    }
+  }
+
   async ensure(lat1, lon1, lat2, lon2) {
     await this.baseReady;
     await this.loadAround(lat1, lon1, lat2, lon2);

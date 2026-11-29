@@ -8,6 +8,7 @@ import { TREES, getTreeModel, chooseTree, leafColor, piece, mergePieces } from '
 
 export const TILE = 600;
 const NEAR_DIST = 380; // tiles closer than this get the detailed (near) representation
+const UNLOAD_DIST = 2.5; // tiles whose centre is farther than this many tiles from the player (along x or z) are freed
 const CAR_DENSITY = 2.5; // multiplier on the base traffic density (divides the spacing between cars)
 const PEDESTRIAN_DENSITY = 10 / 1.5;
 const SEED_RADIUS = 250; // extra actors around the start point after game start / changing places
@@ -407,7 +408,7 @@ function addPolygonFlat(mb, poly, y, color, holes = [], uvScale = 1 / 6) {
 
 // ---------- street names painted on the road surface ----------
 const LABEL_SPACING = 160; // metres between repeated labels along one way
-const labelCache = new Map(); // name -> { material, aspect }; shared by all tiles
+const labelCache = new Map(); // name -> { material, aspect, refs }; shared by all tiles, refs = tiles using it
 
 function labelMaterial(name) {
   let entry = labelCache.get(name);
@@ -431,9 +432,21 @@ function labelMaterial(name) {
     map: tex, transparent: true, depthWrite: false, roughness: 0.8,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
-  entry = { material, aspect: c.width / c.height };
+  entry = { material, aspect: c.width / c.height, refs: 0 };
   labelCache.set(name, entry);
   return entry;
+}
+
+// Frees the label textures of the given street names once no loaded tile uses them any more,
+// together with labels that were only measured but never placed on a road.
+function releaseLabels(names) {
+  for (const name of names) { const entry = labelCache.get(name); if (entry) entry.refs--; }
+  for (const [name, entry] of labelCache) {
+    if (entry.refs > 0) continue;
+    entry.material.map.dispose();
+    entry.material.dispose();
+    labelCache.delete(name);
+  }
 }
 
 // Piece of a polyline between two distances, sampled every ~1 m so the text can bend with the road.
@@ -719,6 +732,7 @@ class Tile {
     this.roadSegs = []; // [x0,z0,x1,z1]
     this.mapFeatures = [];
     this.actors = []; // pedestrians
+    this.labelNames = []; // street names painted on this tile's roads (see labelCache)
     this.wayIds = []; // vehicle ways registered in the traffic network
     this.treeGrid = new Map(); // 8 m cells -> [[x, z]] tree trunks
     this.ready = false;
@@ -751,16 +765,25 @@ export class World {
     this.traffic = new Traffic(this.root);
   }
 
+  // Frees everything a tile holds: meshes, pedestrians, its roads in the traffic network,
+  // its street-name labels and its features on the map.
   disposeTile(t) {
     t.dispose();
     for (const id of t.wayIds) this.traffic.releaseWay(id);
     t.wayIds = [];
+    releaseLabels(t.labelNames);
+    t.labelNames = [];
+    const key = `${t.i},${t.j}`;
+    if (this.mapTiles.get(key) === t.mapFeatures) {
+      this.mapTiles.delete(key);
+      this.mapTileNames.delete(key);
+    }
   }
 
   heightAt(x, z) { return this.terrain.height(x, z); }
 
   reset(projection) {
-    for (const t of this.tiles.values()) t.dispose();
+    for (const t of this.tiles.values()) this.disposeTile(t);
     this.tiles.clear();
     this.mapTiles.clear();
     this.mapTileNames.clear();
@@ -797,14 +820,15 @@ export class World {
         this.probeCache(t);
       }
     }
-    // unload far tiles
+    // unload far tiles; their pedestrians go with them, cars and coins are removed by Traffic
     for (const [key, t] of this.tiles) {
-      if (Math.abs(t.cx - px) > TILE * 2.6 || Math.abs(t.cz - pz) > TILE * 2.6) {
+      if (Math.abs(t.cx - px) > TILE * UNLOAD_DIST || Math.abs(t.cz - pz) > TILE * UNLOAD_DIST) {
         this.disposeTile(t);
         this.tiles.delete(key);
       }
     }
     this.queue = this.queue.filter((t) => this.tiles.get(`${t.i},${t.j}`) === t);
+    this.terrain.prune(px, pz);
     this.queue.sort((a, b) => Math.hypot(a.cx - px, a.cz - pz) - Math.hypot(b.cx - px, b.cz - pz));
     // tiles found in the local mapdata folder are built right away
     for (const t of this.queue.filter((t) => t.cached)) {
@@ -955,11 +979,10 @@ export class World {
         this.terrain.ensure(...bounds).catch(() => {}),
         osm.then((d) => { tile.osmPhase = 'done'; return d; }),
       ]);
-      tile.cached = undefined; // free the memory, tile.elements keeps them
+      tile.cached = undefined; // free the memory: the raw OSM data is not needed after building
       if (tile.abort.signal.aborted) return;
       tile.osmPhase = 'building 3D scene';
       this.build(tile, data.elements);
-      tile.elements = data.elements;
       tile.source = data.source;
       tile.ready = true;
       this.mapTiles.set(`${tile.i},${tile.j}`, tile.mapFeatures);
@@ -1163,8 +1186,11 @@ export class World {
     if (!detail.empty) addMesh(tile.near, detail.build(), materials.roofNear, true);
     if (!paving.empty) addMesh(tile.near, paving.build(), materials.paving);
     for (const name in labels) {
-      const m = addMesh(tile.near, labels[name].build(), labelMaterial(name).material);
+      const entry = labelMaterial(name);
+      const m = addMesh(tile.near, labels[name].build(), entry.material);
       m.renderOrder = 1;
+      entry.refs++;
+      tile.labelNames.push(name);
     }
 
     for (const name of FACADE_NAMES) {

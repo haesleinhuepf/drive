@@ -578,10 +578,16 @@ let last = performance.now();
 let lastMap = 0;
 let playTime = 0;
 let helpHidden = false;
+let fpsFrames = 0, fpsSince = 0;
 function frame(now) {
   const frameTime = Math.min(0.25, (now - last) / 1000);
   const dt = Math.min(0.05, frameTime);
   last = now;
+  fpsFrames++;
+  if (now - fpsSince >= 500) {
+    if (fpsSince) $('fps').textContent = `${Math.round(fpsFrames * 1000 / (now - fpsSince))} FPS`;
+    fpsFrames = 0; fpsSince = now;
+  }
   if (mapOpen) {
     if (now - lastMap >= 250) { drawMap(); lastMap = now; }
     requestAnimationFrame(frame);

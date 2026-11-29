@@ -14,7 +14,7 @@ export function tileFilename(south, west, north, east) {
   return `mapdata/${lat}_${lon}.json`;
 }
 
-const REQUEST_TIMEOUT = 45000;
+const REQUEST_TIMEOUT = 20000;
 const MAX_ATTEMPTS_PER_SERVER = 2; // per tile, over the whole session
 const attemptsPerTile = new Map(); // tile filename -> attempts per endpoint
 let rotation = 0;
