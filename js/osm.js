@@ -108,7 +108,9 @@ export async function downloadOsm(south, west, north, east, signal, onProgress =
       }, signal, REQUEST_TIMEOUT);
       if (!res.ok) throw new Error('Overpass error ' + res.status);
       const json = await res.json();
-      const elements = json.elements || [];
+      if (json?.remark) throw new Error(`Overpass error: ${json.remark}`);
+      if (!Array.isArray(json?.elements)) throw new Error('Invalid Overpass response (missing elements)');
+      const elements = json.elements;
       logEvent(`✓ ${host} (${elements.length} elements, ${((performance.now() - t0) / 1000).toFixed(1)} s)`, 'ok');
       attemptsPerTile.delete(file);
       putCachedTile(file, elements).catch((e) => logEvent(`· could not store ${file} in browser cache: ${e.message || e}`, 'info'));
