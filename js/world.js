@@ -1088,7 +1088,7 @@ export class World {
           addRibbon(detail, pts, width - 0.6, 0.07, color);
         }
         if (/^(tram|light_rail)$/.test(tags.railway)) { // embedded grooved rails
-          for (const o of [-0.72, 0.72]) addRibbon(detail, offsetPath(pts, o), 0.09, 0.075 + lift, new THREE.Color(0x8c8f93));
+          for (const o of [-0.72, 0.72]) addRibbon(detail, offsetPath(pts, o), 0.14, 0.075 + lift, new THREE.Color(0x5a5d61));
         }
         if (tags.name && width >= 4 && !/^(footway|path|cycleway|bridleway|track)$/.test(tags.highway) && tags.tunnel !== 'yes') {
           addStreetLabels(labels, pts, tags.name, width, 0.1 + lift, own);
@@ -1096,7 +1096,7 @@ export class World {
         for (let k = 0; k < pts.length - 1; k++) tile.roadSegs.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], width, tags.name]);
       } else if (/^(tram|light_rail)$/.test(tags.railway) && tags.tunnel !== 'yes') {
         const lift = tags.layer ? Math.max(0, Math.min(2, +tags.layer)) * 0.02 : 0;
-        for (const o of [-0.72, 0.72]) addRibbon(detail, offsetPath(pts, o), 0.09, 0.075 + lift, new THREE.Color(0x8c8f93));
+        for (const o of [-0.72, 0.72]) addRibbon(detail, offsetPath(pts, o), 0.14, 0.075 + lift, new THREE.Color(0x5a5d61));
       } else if (tags.waterway) {
         const spec = WATERWAYS[tags.waterway] || WATERWAYS.stream;
         const w = parseFloat(tags.width) > 0 ? Math.min(parseFloat(tags.width), 80) : spec.width;

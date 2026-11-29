@@ -14,7 +14,7 @@ export const VEHICLES = {
   truck: { size: [2.4, 3.45, 8], mass: 7500 },
   singleCoach: { size: [2.5, 2.8, 10], mass: 11000 },
   doubleCoach: { size: [2.5, 4.2, 12], mass: 14000 },
-  tram: { size: [2.3, 2.88, 27], mass: 32000 },
+  tram: { size: [2.3, 2.592, 27], mass: 32000 },
 };
 
 // A tram is three equal sections joined by bellows. Each section's centre is `hitch` metres
@@ -217,20 +217,23 @@ function buildTramSection(b, i) {
   const floor = 0.35, top = floor + h, f = -section / 2, r = section / 2, joint = TRAM_JOINT;
   b.box(m.body, [0, floor + h / 2, 0], [w, h, section]);
   b.box(m.dark, [0, floor + 0.12, 0], [w + 0.02, 0.24, section + 0.02]);
-  b.pair(m.glass, [w / 2 + 0.01, floor + 1.75, 0], [0.035, 0.72, section - 1.5]);
+  // window band: top edge at floor + 2.11, extended downwards
+  b.pair(m.glass, [w / 2 + 0.01, floor + 1.61, 0], [0.035, 1.0, section - 1.5]);
   for (let n = 1; n < 5; n++) {
     const windowZ = f + 0.75 + n * (section - 1.5) / 5;
-    b.pair(m.trim, [w / 2 + 0.035, floor + 1.75, windowZ], [0.04, 0.78, 0.07]);
+    b.pair(m.trim, [w / 2 + 0.035, floor + 1.61, windowZ], [0.04, 1.06, 0.07]);
   }
-  b.box(m.glass, [w / 2 + 0.035, floor + 1.05, section * 0.2], [0.04, 1.4, 0.85]);
-  b.box(m.trim, [w / 2 + 0.06, floor + 1.05, section * 0.2], [0.025, 1.43, 0.05]);
-  for (const axleZ of [-section * 0.28, section * 0.28]) b.axle(axleZ, w / 2 - 0.12, 0.42, 0.28);
+  // doors on the right (+x) side; the front section has an extra one by the driver
+  for (const doorZ of i === 0 ? [f + 1.1, section * 0.2] : [section * 0.2]) {
+    b.box(m.glass, [w / 2 + 0.035, floor + 1.05, doorZ], [0.04, 1.4, 0.85]);
+    b.box(m.trim, [w / 2 + 0.06, floor + 1.05, doorZ], [0.025, 1.43, 0.05]);
+  }
   if (i === 0) {
-    b.box(m.glass, [0, floor + 1.8, f - 0.01], [w * 0.78, 0.81, 0.035]);
+    b.box(m.glass, [0, floor + 1.655, f - 0.01], [w * 0.78, 1.1, 0.035]);
     b.pair(m.head, [w / 2 - 0.32, floor + 0.55, f - 0.03], [0.3, 0.18, 0.06]);
   }
   if (i === count - 1) {
-    b.box(m.glass, [0, floor + 1.8, r + 0.01], [w * 0.78, 0.81, 0.035]);
+    b.box(m.glass, [0, floor + 1.655, r + 0.01], [w * 0.78, 1.1, 0.035]);
     b.pair(m.tail, [w / 2 - 0.32, floor + 0.55, r + 0.03], [0.3, 0.18, 0.06]);
   }
   if (i > 0) {
