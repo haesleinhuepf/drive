@@ -1038,8 +1038,13 @@ export class World {
       }
       if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) continue;
       const pts = el.geometry.map((g) => P.toLocal(g.lat, g.lon));
-      if (tags.highway || tags.building || tags.waterway || tags.natural === 'water' || LANDUSE[tags.landuse || tags.leisure || tags.natural] !== undefined) {
+      if (tags.highway || /^(tram|light_rail)$/.test(tags.railway) || tags.building || tags.waterway || tags.natural === 'water' || LANDUSE[tags.landuse || tags.leisure || tags.natural] !== undefined) {
         tile.mapFeatures.push({ id: el.id, pts, tags });
+      }
+
+      if (/^(tram|light_rail)$/.test(tags.railway) && tags.tunnel !== 'yes') {
+        const way = this.traffic.addWay(el, pts, tags, roadLayout(tags, 2.4));
+        if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); }
       }
 
       if (tags.building) {
@@ -1061,7 +1066,7 @@ export class World {
         if (crossing) crossings.push({ pts, tags, lift });
         // crossings lie just below the carriageway, so only their parts outside the road show
         addRibbon(roadsMb, pts, width, (crossing ? 0.045 : 0.06) + lift, color);
-        if (!foot) {
+        if (!foot && !/^(tram|light_rail)$/.test(tags.railway)) {
           const way = this.traffic.addWay(el, pts, tags, layout);
           if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); }
           roadIndex.addPath(dedupe(pts), width / 2, el.id);
@@ -1082,13 +1087,16 @@ export class World {
           addRibbon(detail, pts, width + 0.6, 0.065, new THREE.Color(0xdedede));
           addRibbon(detail, pts, width - 0.6, 0.07, color);
         }
-        if (tags.railway === 'tram') { // embedded grooved rails
-          for (const o of [-0.72, 0.72]) addRibbon(detail, offsetPath(pts, o), 0.09, 0.075 + lift, new THREE.Color(0x8c8f93));
+        if (/^(tram|light_rail)$/.test(tags.railway)) { // embedded grooved rails
+          for (const o of [-0.72, 0.72]) addRibbon(detail, offsetPath(pts, o), 0.14, 0.075 + lift, new THREE.Color(0x5a5d61));
         }
         if (tags.name && width >= 4 && !/^(footway|path|cycleway|bridleway|track)$/.test(tags.highway) && tags.tunnel !== 'yes') {
           addStreetLabels(labels, pts, tags.name, width, 0.1 + lift, own);
         }
         for (let k = 0; k < pts.length - 1; k++) tile.roadSegs.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], width, tags.name]);
+      } else if (/^(tram|light_rail)$/.test(tags.railway) && tags.tunnel !== 'yes') {
+        const lift = tags.layer ? Math.max(0, Math.min(2, +tags.layer)) * 0.02 : 0;
+        for (const o of [-0.72, 0.72]) addRibbon(detail, offsetPath(pts, o), 0.14, 0.075 + lift, new THREE.Color(0x5a5d61));
       } else if (tags.waterway) {
         const spec = WATERWAYS[tags.waterway] || WATERWAYS.stream;
         const w = parseFloat(tags.width) > 0 ? Math.min(parseFloat(tags.width), 80) : spec.width;
