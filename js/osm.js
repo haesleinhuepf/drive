@@ -70,7 +70,7 @@ export async function loadCachedOsm(south, west, north, east, signal) {
   return null;
 }
 
-function osmXmlToElements(xml) {
+function osmXmlToElements(xml, south, west, north, east) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   if (doc.querySelector('parsererror')) throw new Error('Invalid OSM API XML response');
 
@@ -88,8 +88,9 @@ function osmXmlToElements(xml) {
 
   for (const node of doc.getElementsByTagName('node')) {
     const tags = tagsOf(node);
-    if (tags.natural === 'tree') {
-      elements.push({ type: 'node', id: Number(node.getAttribute('id')), ...nodes.get(node.getAttribute('id')), tags });
+    const point = nodes.get(node.getAttribute('id'));
+    if (tags.natural === 'tree' && point.lat > south && point.lat <= north && point.lon >= west && point.lon < east) {
+      elements.push({ type: 'node', id: Number(node.getAttribute('id')), ...point, tags });
     }
   }
 
@@ -136,7 +137,7 @@ async function downloadOsmApi(south, west, north, east, signal) {
   const url = `${OSM_API}?bbox=${bbox}`;
   const res = await fetchWithTimeout(url, { headers: { Accept: 'application/xml' } }, signal, REQUEST_TIMEOUT);
   if (!res.ok) throw new Error(`OpenStreetMap API error ${res.status}`);
-  return osmXmlToElements(await res.text());
+  return osmXmlToElements(await res.text(), south, west, north, east);
 }
 
 // Download the tile from the Overpass servers.
