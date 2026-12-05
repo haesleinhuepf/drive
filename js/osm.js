@@ -2,9 +2,9 @@
 import { logEvent, hostOf } from './log.js';
 import { getCachedTile, putCachedTile } from './tilecache.js';
 const ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
+  //'https://overpass-api.de/api/interpreter',
+  //'https://overpass.kumi.systems/api/interpreter',
+  //'https://overpass.private.coffee/api/interpreter',
   'https://ovp.dresel.systems/api/interpreter'
 ];
 
