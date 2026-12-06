@@ -87,7 +87,7 @@ The full-screen map shows the tiles loaded so far without requesting more data. 
 ## Credits
 
 Map data in the [mapdata](mapdata) folder © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors licensed [ODBL](https://opendatacommons.org/licenses/odbl/), geocoding by Nominatim,
-rendering by [three.js](https://threejs.org) (MIT, bundled in `vendor/`).
+rendering by [three.js](https://threejs.org) (MIT, bundled in `vendor/`). Elevation Terrain Tiles is downloaded from https://registry.opendata.aws/terrain-tiles.
 
 
 ## Contributing
