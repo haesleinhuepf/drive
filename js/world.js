@@ -1038,13 +1038,15 @@ export class World {
       }
       if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) continue;
       const pts = el.geometry.map((g) => P.toLocal(g.lat, g.lon));
+      let mapFeature;
       if (tags.highway || /^(tram|light_rail)$/.test(tags.railway) || tags.building || tags.waterway || tags.natural === 'water' || LANDUSE[tags.landuse || tags.leisure || tags.natural] !== undefined) {
-        tile.mapFeatures.push({ id: el.id, pts, tags });
+        mapFeature = { id: el.id, pts, tags, routes: [] };
+        tile.mapFeatures.push(mapFeature);
       }
 
       if (/^(tram|light_rail)$/.test(tags.railway) && tags.tunnel !== 'yes') {
         const way = this.traffic.addWay(el, pts, tags, roadLayout(tags, 2.4));
-        if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); }
+        if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); mapFeature.routes.push('tram'); }
       }
 
       if (tags.building) {
@@ -1068,13 +1070,16 @@ export class World {
         addRibbon(roadsMb, pts, width, (crossing ? 0.045 : 0.06) + lift, color);
         if (!foot && !/^(tram|light_rail)$/.test(tags.railway)) {
           const way = this.traffic.addWay(el, pts, tags, layout);
-          if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); }
+          if (way) { tile.wayIds.push(el.id); vehicleWays.push(way); mapFeature.routes.push('car'); }
           roadIndex.addPath(dedupe(pts), width / 2, el.id);
           roads.push({ id: el.id, pts, tags, width, lift });
         } else if (raised) {
           sidewalkWays.push({ pts, width: Math.max(width, 1.8), lift });
         }
-        if (/^(footway|path|pedestrian)$/.test(tags.highway)) walkingPaths.push({ pts, lift: raised ? 0.06 + CURB + lift : 0 });
+        if (/^(footway|path|pedestrian)$/.test(tags.highway)) {
+          walkingPaths.push({ pts, lift: raised ? 0.06 + CURB + lift : 0 });
+          mapFeature.routes.push('pedestrian');
+        }
         const major = width >= 8;
         if (major && !foot) { // dashed lines on the borders between the lanes the traffic drives in
           for (const { offset, divider } of laneBorders(layout)) {
@@ -1130,7 +1135,9 @@ export class World {
       for (const side of [1, -1]) {
         if (!sides[side]) continue;
         addSidewalk(paving, detail, pts, hw, hw + SIDEWALK, side, y0, blocked);
-        walkingPaths.push({ pts: offsetPath(pts, side * (hw + SIDEWALK / 2)), lift: y0 + CURB });
+        const path = offsetPath(pts, side * (hw + SIDEWALK / 2));
+        walkingPaths.push({ pts: path, lift: y0 + CURB });
+        tile.mapFeatures.push({ id: `sidewalk/${id}/${side}`, pts: path, tags: {}, routes: ['pedestrian'] });
       }
       if ((sides[1] || sides[-1]) && width >= 6) placeLamps(lampPos, pts, hw, sides, id, y0 + CURB, roadIndex, own);
     }

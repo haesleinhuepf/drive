@@ -508,20 +508,41 @@ function drawMap() {
     ctx.beginPath();
     pts.forEach((p, i) => { const [x, y] = screen(p); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
   };
-  for (const { pts, tags } of features.values()) {
-    if (tags.highway) continue;
+  for (const { pts, tags, routes } of features.values()) {
+    if (tags.highway || tags.railway || routes?.length) continue;
     drawPath(pts);
     ctx.fillStyle = tags.building ? '#c6bdb0' : tags.waterway || tags.natural === 'water' ? '#9ecbe0' : '#c4dcb8';
     if (tags.waterway) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 3; ctx.stroke(); }
     else { ctx.closePath(); ctx.fill(); }
   }
   const labels = new Map();
+  const styles = {
+    other: { color: '#8b9287', width: 1.5, dash: [2, 3] },
+    car: { color: '#454a4e', width: 3, dash: [] },
+    pedestrian: { color: '#a05424', width: 1.8, dash: [3, 3] },
+    tram: { color: '#f0c72f', width: 2.5, dash: [6, 2] },
+  };
+  for (const type of ['other', 'car', 'pedestrian', 'tram']) {
+    const style = styles[type];
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = style.width;
+    ctx.setLineDash(style.dash);
+    for (const { pts, tags, routes = [] } of features.values()) {
+      if (type === 'other' ? !tags.highway || routes.length : !routes.includes(type)) continue;
+      drawPath(pts);
+      if (type === 'tram') {
+        ctx.strokeStyle = '#777';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.strokeStyle = style.color;
+        ctx.lineWidth = style.width;
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
   for (const { pts, tags } of features.values()) {
     if (!tags.highway) continue;
-    drawPath(pts);
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 3;
-    ctx.stroke();
     if (!tags.name) continue;
     for (let i = 1; i < pts.length; i++) {
       const a = screen(pts[i - 1]), b = screen(pts[i]);

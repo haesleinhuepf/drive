@@ -35,6 +35,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 #minimap.fullscreen #mapSource { display: none; }
 #minimap.fullscreen #mapHelp { display: block; }
 #mapHelp .touchHelp { display: none; }
+#mapLegend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
+#mapLegend span::before { content: ''; display: inline-block; width: 22px; margin-right: 5px; vertical-align: middle; }
+#mapLegend .carRoad::before { border-top: 3px solid #454a4e; outline: 1px solid #aaa; }
+#mapLegend .tramRoad::before { border-top: 3px dashed #f0c72f; }
+#mapLegend .walkingRoad::before { border-top: 2px dashed #e2a06f; }
+#mapLegend .otherRoad::before { border-top: 2px dotted #aeb5aa; }
 #changePlace { position: fixed; top: 12px; right: 12px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
 #cacheButtons { position: fixed; top: 56px; right: 12px; display: flex; gap: 8px; }
 #cacheButtons button { padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
