@@ -42,6 +42,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #87a9cf; fon
 #mapLegend .walkingRoad::before { border-top: 2px dashed #e2a06f; }
 #mapLegend .otherRoad::before { border-top: 2px dotted #aeb5aa; }
 #changePlace { position: fixed; top: 12px; right: 12px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
+#tiltSteering { display: none; position: fixed; top: 100px; right: 12px; padding: 8px 10px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
 #cacheButtons { position: fixed; top: 56px; right: 12px; display: flex; gap: 8px; }
 #cacheButtons button { padding: 10px 14px; border: 0; border-radius: 8px; background: #2d7ff9; color: #fff; font-size: 14px; cursor: pointer; }
 #cacheButtons button:disabled { opacity: .55; cursor: default; }
@@ -62,6 +63,7 @@ html, body { touch-action: none; -webkit-user-select: none; user-select: none; }
 #touchStick { position: absolute; left: 50%; top: 50%; width: 88px; height: 88px; margin: -44px; border-radius: 50%; background: rgba(255,255,255,.5); pointer-events: none; }
 #touch.visible { display: block; }
 @media (pointer: coarse) {
+  #tiltSteering { display: block; }
   #help { display: none; }
   #minimap { width: 160px; height: 160px; pointer-events: auto; }
   #map { touch-action: none; }
