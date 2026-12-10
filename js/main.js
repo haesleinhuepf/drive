@@ -131,7 +131,7 @@ function onTilt(e) {
   const horizontal = Math.sin(gamma) * Math.cos(beta) * Math.cos(angle) + Math.sin(beta) * Math.sin(angle);
   const degrees = Math.asin(Math.max(-1, Math.min(1, horizontal))) * 180 / Math.PI;
   const vertical = Math.sin(beta) * Math.cos(angle) - Math.sin(gamma) * Math.cos(beta) * Math.sin(angle);
-  const acceleration = Math.atan2(vertical, Math.cos(beta) * Math.cos(gamma)) * 180 / Math.PI;
+  const acceleration = - Math.atan2(vertical, Math.cos(beta) * Math.cos(gamma)) * 180 / Math.PI;
   if (tilt.neutral === null) tilt.neutral = { steering: degrees, acceleration };
   const steeringDelta = degrees - tilt.neutral.steering;
   const accelerationDelta = acceleration - tilt.neutral.acceleration;
