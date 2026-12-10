@@ -109,6 +109,61 @@ const dialog = $('dialog');
 const input = $('placeInput');
 const touch = { pointer: null, x: 0, y: 0, startX: 0, startY: 0 };
 const viewTouch = { pointer: null, x: 0, y: 0, yaw: 0, pitch: 0 };
+const tiltButton = $('tiltSteering');
+const tilt = { enabled: false, neutral: null, steering: 0, timer: null };
+function resetTilt() { tilt.neutral = null; tilt.steering = 0; }
+function stopTilt(message = 'Tilt steering: off') {
+  tilt.enabled = false;
+  resetTilt();
+  clearTimeout(tilt.timer);
+  window.removeEventListener('deviceorientation', onTilt);
+  tiltButton.textContent = message;
+  tiltButton.setAttribute('aria-pressed', 'false');
+}
+function waitForTilt() {
+  clearTimeout(tilt.timer);
+  tilt.timer = setTimeout(() => stopTilt('Tilt unavailable'), 3000);
+}
+function onTilt(e) {
+  if (!Number.isFinite(e.beta) || !Number.isFinite(e.gamma) || document.hidden) return;
+  const beta = e.beta * Math.PI / 180, gamma = e.gamma * Math.PI / 180;
+  const angle = (screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180;
+  const horizontal = Math.sin(gamma) * Math.cos(beta) * Math.cos(angle) + Math.sin(beta) * Math.sin(angle);
+  const degrees = Math.asin(Math.max(-1, Math.min(1, horizontal))) * 180 / Math.PI;
+  if (tilt.neutral === null) tilt.neutral = degrees;
+  const delta = degrees - tilt.neutral;
+  tilt.steering = Math.abs(delta) < 3 ? 0 : THREE.MathUtils.clamp(delta / 30, -1, 1);
+  tiltButton.textContent = 'Tilt steering: on';
+  waitForTilt();
+}
+tiltButton.addEventListener('click', async () => {
+  if (tilt.enabled) { stopTilt(); return; }
+  if (!window.isSecureContext || !window.DeviceOrientationEvent) { stopTilt('Tilt unavailable'); return; }
+  tiltButton.disabled = true;
+  try {
+    if (typeof DeviceOrientationEvent.requestPermission === 'function' &&
+        await DeviceOrientationEvent.requestPermission() !== 'granted') {
+      stopTilt('Tilt permission denied');
+      return;
+    }
+    resetTilt();
+    tilt.enabled = true;
+    tiltButton.textContent = 'Hold phone steady…';
+    tiltButton.setAttribute('aria-pressed', 'true');
+    window.addEventListener('deviceorientation', onTilt);
+    waitForTilt();
+  } catch {
+    stopTilt('Tilt unavailable');
+  } finally {
+    tiltButton.disabled = false;
+  }
+});
+window.addEventListener('orientationchange', resetTilt);
+document.addEventListener('visibilitychange', () => {
+  resetTilt();
+  clearTimeout(tilt.timer);
+  if (!document.hidden && tilt.enabled) waitForTilt();
+});
 function clearTouch() {
   touch.pointer = null; touch.x = 0; touch.y = 0;
   viewTouch.pointer = null;
@@ -125,7 +180,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') e.preventDefault();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => { keys.clear(); clearTouch(); });
+window.addEventListener('blur', () => { keys.clear(); clearTouch(); resetTilt(); });
 
 function openDialog() { keys.clear(); clearTouch(); dialog.classList.remove('hidden'); input.value = ''; $('results').innerHTML = ''; $('dialogMsg').textContent = ''; input.focus(); }
 function closeDialog() { dialog.classList.add('hidden'); }
@@ -277,7 +332,7 @@ function simulate(dt) {
   const left = keys.has('KeyA') || keys.has('ArrowLeft');
   const right = keys.has('KeyD') || keys.has('ArrowRight');
   const throttle = THREE.MathUtils.clamp((fwd ? 1 : back ? -1 : 0) - (Math.abs(touch.y) > 0.1 ? touch.y : 0), -1, 1);
-  const steering = THREE.MathUtils.clamp((left ? 1 : 0) - (right ? 1 : 0) - (Math.abs(touch.x) > 0.1 ? touch.x * 0.5 : 0), -1, 1);
+  const steering = THREE.MathUtils.clamp((left ? 1 : 0) - (right ? 1 : 0) - (tilt.enabled ? (dialog.classList.contains('hidden') ? tilt.steering : 0) : Math.abs(touch.x) > 0.1 ? touch.x * 0.5 : 0), -1, 1);
   const maxSpeed = turbo ? 110 : 28;
   const accel = turbo ? 70 : 12;
   const traction = world.isOnRoad(car.x, car.z) ? 1 : 0.4;
