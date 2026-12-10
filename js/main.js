@@ -110,9 +110,9 @@ const input = $('placeInput');
 const touch = { pointer: null, x: 0, y: 0, startX: 0, startY: 0 };
 const viewTouch = { pointer: null, x: 0, y: 0, yaw: 0, pitch: 0 };
 const tiltButton = $('tiltSteering');
-const tilt = { enabled: false, neutral: null, steering: 0, timer: null };
-function resetTilt() { tilt.neutral = null; tilt.steering = 0; }
-function stopTilt(message = 'Tilt steering: off') {
+const tilt = { enabled: false, neutral: null, steering: 0, acceleration: 0, timer: null };
+function resetTilt() { tilt.neutral = null; tilt.steering = 0; tilt.acceleration = 0; }
+function stopTilt(message = 'Tilt controls: off') {
   tilt.enabled = false;
   resetTilt();
   clearTimeout(tilt.timer);
@@ -130,10 +130,14 @@ function onTilt(e) {
   const angle = (screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180;
   const horizontal = Math.sin(gamma) * Math.cos(beta) * Math.cos(angle) + Math.sin(beta) * Math.sin(angle);
   const degrees = Math.asin(Math.max(-1, Math.min(1, horizontal))) * 180 / Math.PI;
-  if (tilt.neutral === null) tilt.neutral = degrees;
-  const delta = degrees - tilt.neutral;
-  tilt.steering = Math.abs(delta) < 3 ? 0 : THREE.MathUtils.clamp(delta / 30, -1, 1);
-  tiltButton.textContent = 'Tilt steering: on';
+  const vertical = Math.sin(beta) * Math.cos(angle) - Math.sin(gamma) * Math.cos(beta) * Math.sin(angle);
+  const acceleration = Math.asin(Math.max(-1, Math.min(1, vertical))) * 180 / Math.PI;
+  if (tilt.neutral === null) tilt.neutral = { steering: degrees, acceleration };
+  const steeringDelta = degrees - tilt.neutral.steering;
+  const accelerationDelta = acceleration - tilt.neutral.acceleration;
+  tilt.steering = Math.abs(steeringDelta) < 3 ? 0 : THREE.MathUtils.clamp(steeringDelta / 30, -1, 1);
+  tilt.acceleration = Math.abs(accelerationDelta) < 3 ? 0 : THREE.MathUtils.clamp(accelerationDelta / 30, -1, 1);
+  tiltButton.textContent = 'Tilt controls: on';
   waitForTilt();
 }
 tiltButton.addEventListener('click', async () => {
@@ -331,7 +335,11 @@ function simulate(dt) {
   const back = keys.has('KeyS') || keys.has('ArrowDown');
   const left = keys.has('KeyA') || keys.has('ArrowLeft');
   const right = keys.has('KeyD') || keys.has('ArrowRight');
-  const throttle = THREE.MathUtils.clamp((fwd ? 1 : back ? -1 : 0) - (Math.abs(touch.y) > 0.1 ? touch.y : 0), -1, 1);
+  const touchThrottle = Math.abs(touch.y) > 0.1 ? touch.y : 0;
+  const manualThrottle = (fwd ? 1 : back ? -1 : 0) - touchThrottle;
+  const tiltThrottle = tilt.enabled && dialog.classList.contains('hidden') && !fwd && !back && !touchThrottle
+    ? tilt.acceleration : 0;
+  const throttle = THREE.MathUtils.clamp(manualThrottle || tiltThrottle, -1, 1);
   const steering = THREE.MathUtils.clamp((left ? 1 : 0) - (right ? 1 : 0) - (tilt.enabled ? (dialog.classList.contains('hidden') ? tilt.steering : 0) : Math.abs(touch.x) > 0.1 ? touch.x * 0.5 : 0), -1, 1);
   const maxSpeed = turbo ? 110 : 28;
   const accel = turbo ? 70 : 12;
@@ -341,7 +349,7 @@ function simulate(dt) {
   else if (throttle < 0) car.speed += (car.speed > 0 ? 25 : 8 * traction) * throttle * dt;
   else car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), (2 + Math.abs(car.speed) * 0.05) * dt);
   if (keys.has('Space')) car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), 30 * dt);
-  car.braking = keys.has('Space') || (back && car.speed > 0.3) || (fwd && car.speed < -0.3);
+  car.braking = keys.has('Space') || (throttle < -0.1 && car.speed > 0.3) || (throttle > 0.1 && car.speed < -0.3);
   car.speed = Math.max(-8, car.speed);
   if (car.speed > maxSpeed) car.speed = Math.max(maxSpeed, car.speed - 40 * dt);
 
