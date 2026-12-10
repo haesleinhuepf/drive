@@ -34,10 +34,11 @@ and open <http://localhost:8000>. (ES modules require http, opening `index.html`
 
 On a smartphone or tablet, drag inside the translucent circle on the left to steer and accelerate or brake.
 Drag elsewhere on the driving view to look around; the camera smoothly returns to the driving view when you drive again.
-To steer by tilting the phone instead, tap **Tilt steering: off**, allow motion access if prompted, and hold the phone
-steady in your preferred position until enabled. Tilt left or right to steer; use the joystick for acceleration and
-braking. Tap the button again to return to joystick steering. Tilt steering needs a supported sensor and a secure
-context (HTTPS or localhost); if unavailable or denied, joystick controls remain available.
+To steer and accelerate by tilting the phone, tap **Tilt controls: off**, allow motion access if prompted, and hold the
+phone steady in your preferred position until enabled. Tilt left or right to steer and forward or backward to
+accelerate or brake; the joystick remains available as an alternative. Tap the button again to return to joystick
+controls. Tilt controls need a supported sensor and a secure context (HTTPS or localhost); if unavailable or denied,
+joystick controls remain available.
 
 A place can also be given in the URL: `?lat=48.8584&lon=2.2945`.
 On startup and after changing places, the camera descends from an overhead map view; driving controls become active after landing.
